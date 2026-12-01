@@ -282,20 +282,12 @@ export class ObjectivesService {
           titre: `Validation Objectifs requise (RH) : ${salarie?.nom || 'Collaborateur'}`,
           message: `Le manager ${n1?.nom || 'N+1'} a défini ${data.objectifs.length} objectif(s) pour ${salarie?.nom || 'votre collaborateur'}. Votre validation RH est requise.`,
           type: 'VALIDATION',
-          lien: '/dashboard/pilotage-rh',
+          lien: '/dashboard/pilotage-rh/evaluations',
           ficheId: fiche.id,
         });
       }
 
-      // Notifier le collaborateur que ses objectifs ont été fixés
-      this.notificationsService.createNotification({
-        userId: targetSalarieId,
-        titre: `Objectifs 2026 fixés par votre manager`,
-        message: `Votre manager ${n1?.nom || 'N+1'} a défini vos ${data.objectifs.length} objectifs de performance annuels. Ils sont en cours d'examen par la Direction RH.`,
-        type: 'INFO',
-        lien: '/dashboard/mon-espace',
-        ficheId: fiche.id,
-      });
+      // Le collaborateur sera prévenu quand ses objectifs seront prêts pour son accord
     } catch (notifErr) {
       // Ignorer sans bloquer la sauvegarde
     }

@@ -197,7 +197,7 @@ export class EvaluationsCronService implements OnModuleInit, OnModuleDestroy {
         switch (fiche.statut) {
           case 'FIXATION_OBJECTIFS':
             actionRequise = 'Fixation des objectifs annuels par le Manager (N+1)';
-            titre = `[Relance Automatique] Objectifs 2026 à définir : ${salarieNom}`;
+            titre = `[Relance Automatique] Objectifs annuels à définir : ${salarieNom}`;
             message = `Bonjour, le dossier de ${salarieNom} est en attente de la définition de ses objectifs annuels depuis ${nbJours} jours. Merci de finaliser la fixation des objectifs.`;
             lien = '/dashboard/mon-equipe/evaluations';
             if (n1) targetUsers.push({ id: n1.id_microsoft, email: n1.email, nom: n1.nom });
@@ -207,7 +207,7 @@ export class EvaluationsCronService implements OnModuleInit, OnModuleDestroy {
             actionRequise = 'Validation RH des objectifs';
             titre = `[Relance Automatique] Validation RH requise : ${salarieNom}`;
             message = `Bonjour, les objectifs annuels de ${salarieNom} (fixés par ${n1?.nom || 'N+1'}) sont en attente de validation RH depuis ${nbJours} jours.`;
-            lien = '/dashboard/pilotage-rh';
+            lien = '/dashboard/pilotage-rh/evaluations';
             for (const rh of rhUsers) {
               targetUsers.push({ id: rh.id_microsoft, email: rh.email, nom: rh.nom });
             }

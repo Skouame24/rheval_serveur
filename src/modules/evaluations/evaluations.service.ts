@@ -381,18 +381,10 @@ export class EvaluationsService {
         titre: `Validation Objectifs requise (RH) : ${salarie?.nom || 'Collaborateur'}`,
         message: `Le manager ${n1?.nom || 'N+1'} a fixé les objectifs de ${salarie?.nom || 'votre collaborateur'}. Votre validation RH est requise.`,
         type: 'VALIDATION',
-        lien: '/dashboard/pilotage-rh',
+        lien: '/dashboard/pilotage-rh/evaluations',
         ficheId,
       });
     }
-    this.notificationsService.createNotification({
-      userId: existing.salarieId,
-      titre: `Objectifs 2026 fixés par votre manager`,
-      message: `Votre manager ${n1?.nom || 'N+1'} a défini vos objectifs. Ils ont été transmis aux RH pour validation.`,
-      type: 'INFO',
-      lien: '/dashboard/mon-espace',
-      ficheId,
-    });
 
     return mapFicheToDto(updated);
   }
@@ -461,8 +453,8 @@ export class EvaluationsService {
       } else {
         this.notificationsService.createNotification({
           userId: existing.salarieId,
-          titre: `Objectifs validés par les RH`,
-          message: `Vos objectifs ont été validés par les RH. Veuillez vous connecter pour confirmer votre accord.`,
+          titre: `Vos objectifs annuels sont prêts : votre accord est attendu`,
+          message: `Vos objectifs annuels ont été validés par les RH. Relisez-les dans « Mon évaluation » et confirmez votre accord.`,
           type: 'ACTION',
           lien: '/dashboard/mon-espace',
           ficheId: existing.id,
@@ -475,7 +467,7 @@ export class EvaluationsService {
           titre: `Objectifs à réviser (Retour RH) : ${salarie?.nom || 'Collaborateur'}`,
           message: `Les RH ont demandé une révision des objectifs de ${salarie?.nom || 'votre collaborateur'} : "${dto.observations || 'À corriger'}".`,
           type: 'ALERTE',
-          lien: '/dashboard/mon-equipe',
+          lien: '/dashboard/mon-equipe/evaluations',
           ficheId: existing.id,
         });
       }
@@ -526,8 +518,8 @@ export class EvaluationsService {
     if (dto.decision === 'APPROUVE') {
       this.notificationsService.createNotification({
         userId: existing.salarieId,
-        titre: `Objectifs 2026 approuvés par la Direction`,
-        message: `La Direction a validé vos objectifs annuels 2026. Veuillez vous connecter dans votre espace pour confirmer la prise de connaissance de vos objectifs.`,
+        titre: `Vos objectifs annuels sont prêts : votre accord est attendu`,
+        message: `Vos objectifs annuels ont été validés par votre hiérarchie et les RH. Relisez-les dans « Mon évaluation » et confirmez votre accord.`,
         type: 'ACTION',
         lien: '/dashboard/mon-espace',
         ficheId: existing.id,
@@ -549,7 +541,7 @@ export class EvaluationsService {
           titre: `Révision demandée par la Direction : ${salarie?.nom || 'Collaborateur'}`,
           message: `La Direction a demandé une révision des objectifs de ${salarie?.nom || 'votre collaborateur'}. Remarque : "${dto.observations || 'À corriger'}".`,
           type: 'ALERTE',
-          lien: '/dashboard/mon-equipe',
+          lien: '/dashboard/mon-equipe/evaluations',
           ficheId: existing.id,
         });
       }
@@ -600,7 +592,7 @@ export class EvaluationsService {
       this.notificationsService.createNotification({
         userId: n1.id_microsoft,
         titre: `Objectifs confirmés : ${salarie?.nom || 'Collaborateur'}`,
-        message: `${salarie?.nom || 'Le collaborateur'} a validé ses objectifs annuels 2026. La phase d'auto-évaluation est désormais ouverte.`,
+        message: `${salarie?.nom || 'Le collaborateur'} a confirmé ses objectifs annuels. Vous l'évaluerez pendant la période d'évaluation de la campagne.`,
         type: 'INFO',
         lien: '/dashboard/mon-equipe/evaluations',
         ficheId: existing.id,
@@ -935,7 +927,7 @@ export class EvaluationsService {
           titre: `Évaluation validée par le N+2 : ${salarie?.nom || 'Collaborateur'}`,
           message: `La Direction a validé l'évaluation de ${salarie?.nom || 'votre collaborateur'}. Le dossier est transmis au salarié pour accord et visa.`,
           type: 'INFO',
-          lien: '/dashboard/mon-equipe',
+          lien: '/dashboard/mon-equipe/evaluations',
           ficheId: existing.id,
         });
       }
@@ -946,7 +938,7 @@ export class EvaluationsService {
           titre: `Évaluation retournée par la Direction : ${salarie?.nom || 'Collaborateur'}`,
           message: `La Direction a demandé une révision de l'évaluation de ${salarie?.nom || 'votre collaborateur'}. Remarque : "${dto.observations || 'À corriger'}".`,
           type: 'ALERTE',
-          lien: '/dashboard/mon-equipe',
+          lien: '/dashboard/mon-equipe/evaluations',
           ficheId: existing.id,
         });
       }
@@ -1018,7 +1010,7 @@ export class EvaluationsService {
           titre: `Arbitrage RH en cours : ${salarie?.nom || 'Collaborateur'}`,
           message: `La Direction des Ressources Humaines effectue actuellement l'arbitrage sur l'évaluation de ${salarie?.nom || 'votre collaborateur'}.`,
           type: 'INFO',
-          lien: '/dashboard/mon-equipe',
+          lien: '/dashboard/mon-equipe/evaluations',
           ficheId: existing.id,
         });
       }
@@ -1037,7 +1029,7 @@ export class EvaluationsService {
           titre: `Dossier clôturé par la DRH : ${salarie?.nom || 'Collaborateur'}`,
           message: `Le dossier d'évaluation de ${salarie?.nom || 'votre collaborateur'} a été définitivement validé et clôturé par la Direction des Ressources Humaines.`,
           type: 'INFO',
-          lien: '/dashboard/mon-equipe',
+          lien: '/dashboard/mon-equipe/evaluations',
           ficheId: existing.id,
         });
       }
