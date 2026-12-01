@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { mapUserToDto } from '../../common/user.mapper';
 import type { UtilisateurAuth } from '../../common/auth/auth.constants';
@@ -6,6 +6,7 @@ import { invaliderCacheAuth } from '../../common/auth/auth.guard';
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger('AuthService');
   private cachedDrhUser: any = null;
   private lastDrhFetch = 0;
 
@@ -108,6 +109,9 @@ export class AuthService {
     // Le garde relira le compte à jour au prochain appel
     if (modifie) invaliderCacheAuth();
 
+    // Campagne ouverte : la fiche du salarié existe dès sa connexion
+    if (user.managerId) await this.assurerFiche(user.id_microsoft);
+
     // Récupération en parallèle N1 + DRH (divise le temps d'attente réseau par 2)
     const [n1User, drhUser] = await Promise.all([
       user.managerId
@@ -130,5 +134,100 @@ export class AuthService {
       message: 'Session synchronisée avec succès',
       user: mapUserToDto(user, n1User, n2User, drhUser),
     };
+  }
+
+  /**
+   * Enregistre les collaborateurs directs du responsable connecté (source : Microsoft 365).
+   * - Collaborateur inconnu : compte créé, rattaché au responsable, SANS rôle
+   *   (son rôle sera fixé par le SSO à sa première connexion).
+   * - Collaborateur connu : rattachement mis à jour si Microsoft indique ce responsable.
+   * Le rôle d'un compte existant n'est jamais modifié ici.
+   */
+  async synchroniserEquipe(liste: unknown, responsable: UtilisateurAuth) {
+    const collaborateurs = (Array.isArray(liste) ? liste : [])
+      .slice(0, 500)
+      .map((c: any) => ({
+        id: typeof c?.id === 'string' ? c.id.trim() : '',
+        email: typeof c?.email === 'string' ? c.email.trim().toLowerCase() : '',
+        nom: typeof c?.nom === 'string' ? c.nom.trim().slice(0, 200) : '',
+        poste: typeof c?.poste === 'string' ? c.poste.trim().slice(0, 200) : undefined,
+        departement: typeof c?.departement === 'string' ? c.departement.trim().slice(0, 200) : undefined,
+      }))
+      .filter((c) => /^[0-9a-f-]{36}$/i.test(c.id) && c.email.includes('@') && c.id !== responsable.id);
+
+    let crees = 0;
+    let rattaches = 0;
+    for (const c of collaborateurs) {
+      const existant =
+        (await this.prisma.utilisateurs_cache.findUnique({ where: { id_microsoft: c.id } })) ??
+        (await this.prisma.utilisateurs_cache.findFirst({ where: { email: { equals: c.email, mode: 'insensitive' } } }));
+
+      if (existant) {
+        if (existant.managerId !== responsable.id) {
+          await this.prisma.utilisateurs_cache.update({
+            where: { id_microsoft: existant.id_microsoft },
+            data: {
+              managerId: responsable.id,
+              ...(existant.poste ? {} : c.poste ? { poste: c.poste } : {}),
+              ...(existant.departement ? {} : c.departement ? { departement: c.departement } : {}),
+              updatedAt: new Date(),
+            },
+          });
+          rattaches++;
+        }
+        await this.assurerFiche(existant.id_microsoft);
+        continue;
+      }
+
+      await this.prisma.utilisateurs_cache.create({
+        data: {
+          id_microsoft: c.id,
+          nom: c.nom || c.email.split('@')[0],
+          email: c.email,
+          poste: c.poste,
+          departement: c.departement,
+          managerId: responsable.id,
+          role: null,
+          updatedAt: new Date(),
+        },
+      });
+      crees++;
+      await this.assurerFiche(c.id);
+    }
+
+    if (crees || rattaches) invaliderCacheAuth();
+    return { success: true, recus: collaborateurs.length, crees, rattaches };
+  }
+
+  /**
+   * Crée la fiche du salarié pour la campagne active si elle n'existe pas encore
+   * (même forme que la création groupée du service d'évaluations). Sans campagne
+   * active, ne fait rien. Une erreur ici ne doit jamais bloquer la connexion.
+   */
+  private async assurerFiche(salarieId: string): Promise<void> {
+    try {
+      const cycle = await this.prisma.cycles_evaluation.findFirst({
+        where: { statut: { in: ['ACTIF', 'EN_COURS'] } },
+        orderBy: { annee: 'desc' },
+        select: { id: true },
+      });
+      if (!cycle) return;
+      const existe = await this.prisma.fiches_evaluation.findFirst({
+        where: { cycleId: cycle.id, salarieId },
+        select: { id: true },
+      });
+      if (existe) return;
+      await this.prisma.fiches_evaluation.create({
+        data: {
+          id: 'fic-' + salarieId.substring(0, 8) + '-' + Date.now().toString(36),
+          statut: 'FIXATION_OBJECTIFS',
+          cycleId: cycle.id,
+          salarieId,
+          updatedAt: new Date(),
+        },
+      });
+    } catch (e) {
+      this.logger.warn(`Fiche non créée pour ${salarieId} : ${e instanceof Error ? e.message : e}`);
+    }
   }
 }

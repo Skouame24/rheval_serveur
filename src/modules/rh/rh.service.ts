@@ -208,7 +208,15 @@ export class RhService {
     return fiches.map(mapFicheToDto);
   }
 
-  async resolveArbitrage(id: string, dto: { decision: string; noteFinale: number }) {
+  async resolveArbitrage(id: string, dto: { decision: string; noteFinale?: number }) {
+    const providedNote = dto.noteFinale;
+    if (providedNote !== undefined && (!Number.isFinite(providedNote) || providedNote < 0 || providedNote > 20)) {
+      throw new BadRequestException('La note finale doit être comprise entre 0 et 20.');
+    }
+    if (!dto.decision?.trim()) {
+      throw new BadRequestException("Le compte-rendu et la décision RH sont obligatoires.");
+    }
+
     const existing = await this.prisma.fiches_evaluation.findUnique({
       where: { id },
     });
@@ -216,27 +224,36 @@ export class RhService {
     if (!existing) {
       throw new NotFoundException(`Dossier d'arbitrage ${id} introuvable`);
     }
+    if (!['ARBITRAGE', 'ARBITRAGE_RH'].includes(existing.statut)) {
+      throw new BadRequestException("Cette fiche n'est plus en attente d'arbitrage RH.");
+    }
+    const noteFinale = providedNote ?? (existing.noteGlobale != null ? Number(existing.noteGlobale) : null);
+    if (noteFinale === null || !Number.isFinite(noteFinale)) {
+      throw new BadRequestException("Aucune note du parcours n'est enregistrée. La RH doit saisir la note convenue en réunion.");
+    }
 
-    await this.prisma.fiches_evaluation.update({
-      where: { id },
-      data: {
-        statut: 'VALIDE',
-        noteGlobale: dto.noteFinale,
-        observation: dto.decision,
-        updatedAt: new Date(),
-      },
-    });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.fiches_evaluation.update({
+        where: { id },
+        data: {
+          statut: 'VALIDE',
+          ...(providedNote !== undefined ? { noteGlobale: noteFinale } : {}),
+          observation: dto.decision.trim(),
+          updatedAt: new Date(),
+        },
+      });
 
-    await this.prisma.historique_evaluation.create({
-      data: {
-        id: 'hist-' + Date.now(),
-        statutFiche: 'VALIDE',
-        action: 'ARBITRAGE_RESOLU',
-        commentaire: `Décision RH : ${dto.decision} (Note finale : ${dto.noteFinale}/20)`,
-        effectueParId: 'rh-arbitre',
-        ficheId: id,
-        dateAction: new Date(),
-      },
+      await tx.historique_evaluation.create({
+        data: {
+          id: 'hist-' + Date.now(),
+          statutFiche: 'VALIDE',
+          action: 'ARBITRAGE_RESOLU',
+          commentaire: `Décision RH : ${dto.decision.trim()} (${providedNote === undefined ? 'note du parcours conservée' : 'nouvelle note convenue'} : ${noteFinale}/20)`,
+          effectueParId: 'rh-arbitre',
+          ficheId: id,
+          dateAction: new Date(),
+        },
+      });
     });
 
     // Notifications automatiques aux parties prenantes (Salarié et N+1)
@@ -254,7 +271,7 @@ export class RhService {
       this.notificationsService.createNotification({
         userId: existing.salarieId,
         titre: `Arbitrage RH Résolu : Note définitive validée`,
-        message: `La Direction des Ressources Humaines a statué sur votre évaluation annuelle. Note finale retenue : ${dto.noteFinale}/20. Décision : "${dto.decision}". Votre dossier est officiellement clôturé.`,
+        message: `La Direction des Ressources Humaines a statué sur votre évaluation annuelle. Note finale retenue : ${noteFinale}/20. Décision : "${dto.decision.trim()}". Votre dossier est officiellement clôturé.`,
         type: 'INFO',
         lien: '/dashboard/mon-espace/historique',
         ficheId: id,
@@ -264,7 +281,7 @@ export class RhService {
         this.notificationsService.createNotification({
           userId: n1.id_microsoft,
           titre: `Arbitrage RH Clôturé : ${salarie?.nom || 'Collaborateur'}`,
-          message: `L'arbitrage concernant l'évaluation de ${salarie?.nom || 'votre collaborateur'} a été tranché par les RH. Note finale attribuée : ${dto.noteFinale}/20.`,
+          message: `L'arbitrage concernant l'évaluation de ${salarie?.nom || 'votre collaborateur'} a été tranché par les RH. Note finale attribuée : ${noteFinale}/20.`,
           type: 'INFO',
           lien: '/dashboard/mon-equipe/evaluations',
           ficheId: id,

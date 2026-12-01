@@ -20,7 +20,7 @@ export class AnniversairesController {
 
   @Put('portail/anniversaires/moi')
   modifierMien(@UtilisateurCourant() u: UtilisateurAuth, @Body() body: { jour?: number; mois?: number; visible?: boolean }) {
-    return this.service.modifierMien(u.id, body ?? {});
+    return this.service.modifierMien(u, body ?? {});
   }
 
   @Roles(...ROLES_PILOTAGE_RH)

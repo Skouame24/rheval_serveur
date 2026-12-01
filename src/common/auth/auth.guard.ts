@@ -36,6 +36,8 @@ interface JetonPortail {
   email?: string;
   name?: string;
   role?: string;
+  /** Présent uniquement sur les appels du serveur du portail (jamais via le proxy navigateur) */
+  canal?: string;
 }
 
 interface CompteBase {
@@ -94,6 +96,7 @@ export class AuthGuard implements CanActivate {
 
     // Aucune simulation de profil : l'utilisateur est toujours celui de la session SSO
     const utilisateur = await this.construire(payload.sub, payload.email, payload.role, payload.name);
+    if (payload.canal === 'serveur') utilisateur.canal = 'serveur';
 
     req.user = utilisateur;
     req.headers['x-user-id'] = utilisateur.id;

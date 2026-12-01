@@ -1,4 +1,4 @@
-import { Controller, Post, Body } from '@nestjs/common';
+import { Controller, Post, Body, ForbiddenException } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { UtilisateurCourant } from '../../common/auth/auth.decorators';
 import type { UtilisateurAuth } from '../../common/auth/auth.constants';
@@ -16,5 +16,19 @@ export class AuthController {
   @Post('sync-session')
   async syncSession(@Body() body: any, @UtilisateurCourant() utilisateur: UtilisateurAuth) {
     return this.authService.syncSession(body ?? {}, utilisateur);
+  }
+
+  /**
+   * Collaborateurs directs de l'utilisateur CONNECTÉ, lus par le portail dans
+   * Microsoft 365 (/me/directReports) : l'équipe existe dès la connexion du
+   * responsable, sans attendre que chaque collaborateur se connecte.
+   */
+  @Post('sync-equipe')
+  async syncEquipe(@Body() body: any, @UtilisateurCourant() utilisateur: UtilisateurAuth) {
+    // Sinon n'importe qui pourrait se déclarer responsable d'un collègue depuis son navigateur
+    if (utilisateur.canal !== 'serveur') {
+      throw new ForbiddenException('Route réservée au serveur du portail');
+    }
+    return this.authService.synchroniserEquipe(body?.collaborateurs, utilisateur);
   }
 }

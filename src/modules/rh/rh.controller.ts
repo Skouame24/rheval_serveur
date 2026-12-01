@@ -83,7 +83,7 @@ export class RhController {
   @Post('arbitrages/:id/resolve')
   async resolveArbitrage(
     @Param('id') id: string,
-    @Body() body: { decision: string; noteFinale: number },
+    @Body() body: { decision: string; noteFinale?: number },
   ) {
     return this.rhService.resolveArbitrage(id, body);
   }
@@ -105,4 +105,3 @@ export class RhController {
     return this.rhService.exportExcel(cycleId, res);
   }
 }
-

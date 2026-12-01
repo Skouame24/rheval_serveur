@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { mapFicheToDto } from '../../common/fiche.mapper';
 import { getSubordinateIds } from '../../common/hierarchy.helper';
@@ -48,11 +48,53 @@ export class EvaluationsService {
     let n2 = null;
     if (salarie?.managerId) {
       n1 = await this.prisma.utilisateurs_cache.findUnique({ where: { id_microsoft: salarie.managerId } });
-      if (n1?.managerId) {
+      if (n1?.managerId && !this.isGeneralDirector(n1.poste)) {
         n2 = await this.prisma.utilisateurs_cache.findUnique({ where: { id_microsoft: n1.managerId } });
       }
     }
     return { salarie, n1, n2 };
+  }
+
+  private isGeneralDirector(poste?: string) {
+    const normalizedPoste = (poste || '').toLowerCase();
+    return (
+      normalizedPoste.includes('directeur général') ||
+      normalizedPoste.includes('directeur general') ||
+      normalizedPoste.includes('directrice générale') ||
+      normalizedPoste.includes('directrice generale') ||
+      normalizedPoste.includes('pdg') ||
+      normalizedPoste.includes('ceo') ||
+      normalizedPoste.includes('président') ||
+      normalizedPoste.includes('president') ||
+      /(^|\s)dg(\s|$)/.test(normalizedPoste)
+    );
+  }
+
+  private async assertDirectManager(salarieId: string, managerId?: string) {
+    const salarie = await this.prisma.utilisateurs_cache.findUnique({
+      where: { id_microsoft: salarieId },
+      select: { managerId: true },
+    });
+    if (!managerId || salarie?.managerId !== managerId) {
+      throw new ForbiddenException("Seul le responsable direct peut évaluer ce collaborateur.");
+    }
+  }
+
+  private async assertSecondLevelManager(salarieId: string, evaluatorId?: string) {
+    const salarie = await this.prisma.utilisateurs_cache.findUnique({
+      where: { id_microsoft: salarieId },
+      select: { managerId: true },
+    });
+    const manager = salarie?.managerId
+      ? await this.prisma.utilisateurs_cache.findUnique({
+          where: { id_microsoft: salarie.managerId },
+          select: { managerId: true, poste: true },
+        })
+      : null;
+
+    if (!evaluatorId || !manager || this.isGeneralDirector(manager.poste) || manager.managerId !== evaluatorId) {
+      throw new ForbiddenException("Seul le supérieur hiérarchique de niveau suivant peut valider cette évaluation.");
+    }
   }
 
   async getMyCurrent(userId?: string, userEmail?: string) {
@@ -274,7 +316,7 @@ export class EvaluationsService {
     const salarie = await this.prisma.utilisateurs_cache.findUnique({ where: { id_microsoft: salarieId } });
     if (!salarie?.managerId) return nextIfNoN2;
     const n1 = await this.prisma.utilisateurs_cache.findUnique({ where: { id_microsoft: salarie.managerId } });
-    if (!n1?.managerId) return nextIfNoN2;
+    if (!n1?.managerId || this.isGeneralDirector(n1.poste)) return nextIfNoN2;
     return nextIfN2;
   }
 
@@ -290,6 +332,7 @@ export class EvaluationsService {
     }
     if (!existing) throw new NotFoundException(`Fiche ${id} introuvable`);
 
+    await this.assertDirectManager(existing.salarieId, managerId);
     const ficheId = existing.id;
 
     if (dto.objectifs && dto.objectifs.length > 0) {
@@ -356,7 +399,7 @@ export class EvaluationsService {
 
   /**
    * Étape 2 du workflow : Validation des objectifs par les RH
-   * Si approuvé -> transmis au N+2 (ou salarié si aucun N+2)
+   * Si approuvé -> transmis au niveau hiérarchique suivant, ou au salarié s'il n'existe pas.
    * Si rejeté -> retour au N+1
    */
   async validateObjectifsRh(
@@ -391,7 +434,13 @@ export class EvaluationsService {
         id: 'hist-' + Date.now(),
         statutFiche: nextStatut,
         action: dto.decision === 'APPROUVE' ? 'VALIDATION_OBJECTIFS_RH_APPROUVE' : 'VALIDATION_OBJECTIFS_RH_REJETE',
-        commentaire: dto.observations || (dto.decision === 'APPROUVE' ? 'Objectifs validés par les RH. Transmis au N+2.' : 'Objectifs rejetés par les RH, retour au manager N+1.'),
+        commentaire: dto.observations || (
+          dto.decision === 'APPROUVE'
+            ? nextStatut === 'VALIDATION_OBJECTIFS_N2'
+              ? 'Objectifs validés par les RH. Transmis à la validation hiérarchique suivante.'
+              : 'Objectifs validés par les RH. En attente de confirmation du salarié.'
+            : 'Objectifs rejetés par les RH, retour au manager N+1.'
+        ),
         effectueParId: rhId || 'drh',
         ficheId: existing.id,
         dateAction: new Date(),
@@ -447,6 +496,7 @@ export class EvaluationsService {
     }
     if (!existing) throw new NotFoundException(`Fiche ${id} introuvable`);
 
+    await this.assertSecondLevelManager(existing.salarieId, n2Id);
     const nextStatut = dto.decision === 'APPROUVE' ? 'VALIDATION_OBJECTIFS_SALARIE' : 'FIXATION_OBJECTIFS';
 
     const updated = await this.prisma.fiches_evaluation.update({
@@ -669,6 +719,7 @@ export class EvaluationsService {
       throw new NotFoundException(`Fiche ${id} introuvable`);
     }
 
+    await this.assertDirectManager(existing.salarieId, managerId);
     const ficheId = existing.id;
 
     // Mettre à jour les notes par objectif
@@ -840,6 +891,7 @@ export class EvaluationsService {
       throw new NotFoundException(`Fiche ${id} introuvable`);
     }
 
+    await this.assertSecondLevelManager(existing.salarieId, n2Id);
     const examinateurId = n2Id || 'drh-id-1234';
 
     const nextStatut = dto.decision === 'REJETE' ? 'EVALUATION_N1' : 'ACCORD_SALARIE';
@@ -1076,70 +1128,21 @@ export class EvaluationsService {
         where: { email: { equals: userEmail, mode: 'insensitive' } },
       });
     }
-    if (!director) {
-      director = await this.prisma.utilisateurs_cache.findFirst({
-        where: { role: 'N2' },
-      });
-    }
-
     const directorId = director?.id_microsoft;
     if (!directorId) return [];
 
-    const posteLower = (director?.poste || '').toLowerCase();
-    const isGeneralDirector =
-      posteLower.includes('général') ||
-      posteLower.includes('general') ||
-      posteLower.includes('dg') ||
-      posteLower.includes('ceo') ||
-      posteLower.includes('président') ||
-      posteLower.includes('president') ||
-      posteLower.includes('pdg');
-
-    // 1. Le Directeur Général / PDG a une vision globale sur l'ensemble des fiches
-    if (isGeneralDirector) {
-      const fiches = await this.prisma.fiches_evaluation.findMany({
-        relationLoadStrategy: 'join',
-        where: { NOT: { salarieId: directorId } },
-        include: FICHE_INCLUDE,
-        orderBy: { createdAt: 'desc' },
-      });
-      const result = fiches.map(mapFicheToDto);
-      this.n2FichesCache.set(cacheKey, { data: result, timestamp: Date.now() });
-      return result;
-    }
-
-    // 2. Directeur de département (ex: Directrice Commerciale, Directeur Technique) :
-    // Périmètre strictement restreint à son arbre hiérarchique ET/OU son département
-    const subordinateIds = await getSubordinateIds(this.prisma, directorId);
-
-    const orConditions: any[] = [];
-    if (subordinateIds.length > 0) {
-      orConditions.push({ salarieId: { in: subordinateIds } });
-    }
-
-    if (director?.departement && director.departement.trim() !== '') {
-      orConditions.push({
-        utilisateurs_cache: {
-          departement: { equals: director.departement, mode: 'insensitive' },
-        },
-      });
-    }
-
-    // Si le directeur n'a pas encore de subordonnés rattachés ni de collaborateurs dans son département,
-    // on renvoie une liste vide : IL NE DOIT JAMAIS VOIR LES AUTRES DÉPARTEMENTS (IT, RH, Finance, etc.)
-    if (orConditions.length === 0) {
+    // Tout N+2, y compris le PDG, est limité aux personnes de son arbre hiérarchique.
+    const subordinateIds = (await getSubordinateIds(this.prisma, directorId)).filter(
+      (subordinateId) => subordinateId !== directorId,
+    );
+    if (subordinateIds.length === 0) {
       this.n2FichesCache.set(cacheKey, { data: [], timestamp: Date.now() });
       return [];
     }
 
     const fiches = await this.prisma.fiches_evaluation.findMany({
       relationLoadStrategy: 'join',
-      where: {
-        AND: [
-          { NOT: { salarieId: directorId } },
-          { OR: orConditions },
-        ],
-      },
+      where: { salarieId: { in: subordinateIds } },
       include: FICHE_INCLUDE,
       orderBy: { createdAt: 'desc' },
     });
@@ -1155,6 +1158,8 @@ export class EvaluationsService {
       return cached.data;
     }
 
+    await this.ensureFichesForActiveCycle();
+
     let mgr = null;
     if (managerId) {
       mgr = await this.prisma.utilisateurs_cache.findUnique({
@@ -1164,11 +1169,6 @@ export class EvaluationsService {
     if (!mgr && userEmail) {
       mgr = await this.prisma.utilisateurs_cache.findFirst({
         where: { email: { equals: userEmail, mode: 'insensitive' } },
-      });
-    }
-    if (!mgr) {
-      mgr = await this.prisma.utilisateurs_cache.findFirst({
-        where: { role: { in: ['N1', 'N2', 'DRH'] } },
       });
     }
     const mgrId = mgr?.id_microsoft;

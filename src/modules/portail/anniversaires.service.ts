@@ -1,5 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { UtilisateurAuth } from '../../common/auth/auth.constants';
+import { invaliderCacheAuth } from '../../common/auth/auth.guard';
 
 export interface Anniversaire {
   jour: number;
@@ -34,6 +36,8 @@ export function lireDateCourte(valeur: string): Anniversaire | null {
 
 @Injectable()
 export class AnniversairesService {
+  private readonly logger = new Logger('Anniversaires');
+
   constructor(private readonly prisma: PrismaService) {}
 
   /** Anniversaires visibles de toute l'entreprise (pour le portail) */
@@ -50,26 +54,50 @@ export class AnniversairesService {
     }));
   }
 
+  /** Compte pas encore créé (première visite) : date vide plutôt qu'une erreur */
   async lireMien(userId: string) {
     const u = await this.prisma.utilisateurs_cache.findUnique({
       where: { id_microsoft: userId },
       select: { anniversaireJour: true, anniversaireMois: true, anniversaireVisible: true },
     });
-    if (!u) throw new NotFoundException('Profil introuvable : reconnectez-vous.');
+    if (!u) return { jour: null, mois: null, visible: true };
     return { jour: u.anniversaireJour, mois: u.anniversaireMois, visible: u.anniversaireVisible };
   }
 
-  async modifierMien(userId: string, body: { jour?: unknown; mois?: unknown; visible?: unknown }) {
+  /**
+   * Enregistre l'anniversaire de l'utilisateur connecté. Si son compte n'existe pas
+   * encore (page ouverte avant la première synchronisation), il est créé ici, sans rôle :
+   * la synchronisation de session complétera le profil et fixera le rôle.
+   */
+  async modifierMien(utilisateur: UtilisateurAuth, body: { jour?: unknown; mois?: unknown; visible?: unknown }) {
     const date = validerAnniversaire(body.jour, body.mois);
-    await this.prisma.utilisateurs_cache.update({
-      where: { id_microsoft: userId },
-      data: {
-        anniversaireJour: date?.jour ?? null,
-        anniversaireMois: date?.mois ?? null,
-        ...(typeof body.visible === 'boolean' ? { anniversaireVisible: body.visible } : {}),
-      },
+    const donnees = {
+      anniversaireJour: date?.jour ?? null,
+      anniversaireMois: date?.mois ?? null,
+      ...(typeof body.visible === 'boolean' ? { anniversaireVisible: body.visible } : {}),
+      updatedAt: new Date(),
+    };
+    const existe = await this.prisma.utilisateurs_cache.findUnique({
+      where: { id_microsoft: utilisateur.id },
+      select: { id_microsoft: true },
     });
-    return this.lireMien(userId);
+    if (existe) {
+      await this.prisma.utilisateurs_cache.update({ where: { id_microsoft: utilisateur.id }, data: donnees });
+    } else {
+      if (!utilisateur.email) throw new BadRequestException('Profil incomplet : reconnectez-vous.');
+      await this.prisma.utilisateurs_cache.create({
+        data: {
+          id_microsoft: utilisateur.id,
+          email: utilisateur.email,
+          nom: utilisateur.nom || utilisateur.email.split('@')[0],
+          role: null,
+          ...donnees,
+        },
+      });
+      invaliderCacheAuth();
+    }
+    this.logger.log(`Anniversaire ${date ? 'enregistré' : 'effacé'} (${utilisateur.email})`);
+    return this.lireMien(utilisateur.id);
   }
 
   /** Vue RH : tout le personnel, renseigné ou non */

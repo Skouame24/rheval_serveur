@@ -60,4 +60,10 @@ export interface UtilisateurAuth {
   nom?: string;
   /** PDG : tous les droits */
   pdg?: boolean;
+  /**
+   * "serveur" : appel fait par le serveur du portail lui-même (ex. à la connexion),
+   * jamais par le proxy navigateur. Réservé aux routes qui reçoivent des données
+   * lues dans Microsoft 365 et que l'utilisateur ne doit pas pouvoir fabriquer.
+   */
+  canal?: 'serveur';
 }
