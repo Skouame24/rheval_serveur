@@ -143,9 +143,10 @@ export class AuthService {
    * - Collaborateur connu : rattachement mis à jour si Microsoft indique ce responsable.
    * Le rôle d'un compte existant n'est jamais modifié ici.
    */
-  async synchroniserEquipe(liste: unknown, responsable: UtilisateurAuth) {
-    const collaborateurs = (Array.isArray(liste) ? liste : [])
-      .slice(0, 500)
+  /** Nettoie une liste de personnes venant de Microsoft 365 (id = GUID Entra, e-mail obligatoire) */
+  private personnesMicrosoft(liste: unknown, max: number, exclure: string) {
+    return (Array.isArray(liste) ? liste : [])
+      .slice(0, max)
       .map((c: any) => ({
         id: typeof c?.id === 'string' ? c.id.trim() : '',
         email: typeof c?.email === 'string' ? c.email.trim().toLowerCase() : '',
@@ -153,14 +154,79 @@ export class AuthService {
         poste: typeof c?.poste === 'string' ? c.poste.trim().slice(0, 200) : undefined,
         departement: typeof c?.departement === 'string' ? c.departement.trim().slice(0, 200) : undefined,
       }))
-      .filter((c) => /^[0-9a-f-]{36}$/i.test(c.id) && c.email.includes('@') && c.id !== responsable.id);
+      .filter((c) => /^[0-9a-f-]{36}$/i.test(c.id) && c.email.includes('@') && c.id !== exclure);
+  }
+
+  private async comptePar(id: string, email: string) {
+    return (
+      (await this.prisma.utilisateurs_cache.findUnique({ where: { id_microsoft: id } })) ??
+      (await this.prisma.utilisateurs_cache.findFirst({ where: { email: { equals: email, mode: 'insensitive' } } }))
+    );
+  }
+
+  /**
+   * Chaîne hiérarchique de l'utilisateur connecté, lue dans Microsoft 365 :
+   * chaine[0] = son N+1, chaine[1] = son N+2, etc. Chaque manager est enregistré
+   * (créé sans rôle s'il ne s'est jamais connecté) et rattaché à son propre manager.
+   * Ainsi le N+2 est connu même s'il ne s'est pas encore connecté.
+   */
+  async synchroniserHierarchie(liste: unknown, utilisateur: UtilisateurAuth) {
+    const chaine = this.personnesMicrosoft(liste, 15, utilisateur.id);
+    let crees = 0;
+    let rattaches = 0;
+    for (let i = 0; i < chaine.length; i++) {
+      const c = chaine[i];
+      const managerDuManager = chaine[i + 1]?.id ?? null;
+      const existant = await this.comptePar(c.id, c.email);
+      if (existant) {
+        if (managerDuManager && existant.managerId !== managerDuManager) {
+          await this.prisma.utilisateurs_cache.update({
+            where: { id_microsoft: existant.id_microsoft },
+            data: { managerId: managerDuManager, updatedAt: new Date() },
+          });
+          rattaches++;
+        }
+      } else {
+        await this.prisma.utilisateurs_cache.create({
+          data: {
+            id_microsoft: c.id,
+            nom: c.nom || c.email.split('@')[0],
+            email: c.email,
+            poste: c.poste,
+            departement: c.departement,
+            managerId: managerDuManager,
+            role: null,
+            updatedAt: new Date(),
+          },
+        });
+        crees++;
+      }
+      if (managerDuManager) await this.assurerFiche(existant?.id_microsoft ?? c.id);
+    }
+
+    // Le N+1 indiqué par Microsoft fait foi pour l'utilisateur lui-même
+    if (chaine[0]) {
+      const moi = await this.prisma.utilisateurs_cache.findUnique({ where: { id_microsoft: utilisateur.id } });
+      if (moi && moi.managerId !== chaine[0].id) {
+        await this.prisma.utilisateurs_cache.update({
+          where: { id_microsoft: utilisateur.id },
+          data: { managerId: chaine[0].id, updatedAt: new Date() },
+        });
+        rattaches++;
+      }
+    }
+
+    if (crees || rattaches) invaliderCacheAuth();
+    return { recus: chaine.length, crees, rattaches };
+  }
+
+  async synchroniserEquipe(liste: unknown, responsable: UtilisateurAuth) {
+    const collaborateurs = this.personnesMicrosoft(liste, 500, responsable.id);
 
     let crees = 0;
     let rattaches = 0;
     for (const c of collaborateurs) {
-      const existant =
-        (await this.prisma.utilisateurs_cache.findUnique({ where: { id_microsoft: c.id } })) ??
-        (await this.prisma.utilisateurs_cache.findFirst({ where: { email: { equals: c.email, mode: 'insensitive' } } }));
+      const existant = await this.comptePar(c.id, c.email);
 
       if (existant) {
         if (existant.managerId !== responsable.id) {

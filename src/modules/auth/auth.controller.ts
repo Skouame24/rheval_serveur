@@ -29,6 +29,9 @@ export class AuthController {
     if (utilisateur.canal !== 'serveur') {
       throw new ForbiddenException('Route réservée au serveur du portail');
     }
-    return this.authService.synchroniserEquipe(body?.collaborateurs, utilisateur);
+    // Hiérarchie au-dessus (N+1, N+2…) puis équipe en dessous
+    const hierarchie = await this.authService.synchroniserHierarchie(body?.chaine, utilisateur);
+    const equipe = await this.authService.synchroniserEquipe(body?.collaborateurs, utilisateur);
+    return { ...equipe, hierarchie };
   }
 }
