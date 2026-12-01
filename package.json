@@ -18,7 +18,8 @@
     "prisma:studio": "prisma studio",
     "prisma:demandes:generate": "prisma generate --schema=prisma/schema-demandes.prisma",
     "prisma:demandes:push": "prisma db push --schema=prisma/schema-demandes.prisma",
-    "db:types-demande": "ts-node prisma/seed-demandes-rh.ts"
+    "db:types-demande": "ts-node prisma/seed-demandes-rh.ts",
+    "demo:preparer": "ts-node prisma/demo/preparer-demo.ts"
   },
   "dependencies": {
     "@nestjs-modules/mailer": "^3.0.2",
