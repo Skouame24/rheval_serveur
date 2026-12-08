@@ -112,6 +112,8 @@ model pieces_jointes_demande {
   cheminFichier String
   mimeType      String
   tailleOctets  Int
+  /// Contenu du fichier (PDF / image, 5 Mo au plus), stocké en base : sauvegardé avec elle
+  contenu       Bytes?
   createdAt     DateTime    @default(now())
 
   demande       demandes_rh @relation(fields: [demandeId], references: [id], onDelete: Cascade)

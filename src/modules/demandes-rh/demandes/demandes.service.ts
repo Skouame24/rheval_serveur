@@ -265,6 +265,7 @@ export class DemandesService {
       },
       include: {
         typeDemande: true,
+        piecesJointes: { select: { id: true, nomFichier: true, mimeType: true, tailleOctets: true, createdAt: true } },
         validations: {
           orderBy: { dateDecision: "asc" },
         },
@@ -283,6 +284,7 @@ export class DemandesService {
     const data = await this.prismaDemandes.demandes_rh.findMany({
       include: {
         typeDemande: true,
+        piecesJointes: { select: { id: true, nomFichier: true, mimeType: true, tailleOctets: true, createdAt: true } },
         validations: {
           orderBy: { dateDecision: "asc" },
         },
@@ -346,7 +348,7 @@ export class DemandesService {
         validations: {
           orderBy: { dateDecision: "asc" },
         },
-        piecesJointes: true,
+        piecesJointes: { select: { id: true, nomFichier: true, mimeType: true, tailleOctets: true, createdAt: true } },
         historique: {
           orderBy: { createdAt: "desc" },
         },
@@ -442,6 +444,50 @@ export class DemandesService {
     await this.circuit.notifierEtape(updated, statut);
     DemandesService.clearAllDemandesCache();
     return updated;
+  }
+
+  /** Pièce jointe (justificatif) : demandeur ou RH, PDF / JPG / PNG, 5 Mo, 5 fichiers par demande */
+  async ajouterPieceJointe(
+    id: string,
+    fichier: { originalname: string; mimetype: string; size: number; buffer: Buffer } | undefined,
+    u: UtilisateurAuth,
+  ) {
+    const demande = await this.getDemandeVisible(id, u);
+    const estRh = u.pdg || ["RH", "DRH", "ADMIN"].includes(u.role);
+    if (demande.salarieId !== u.id && !estRh) {
+      throw new BadRequestException("Seul le demandeur ou la RH peut joindre un document à cette demande.");
+    }
+    if (!fichier?.buffer?.length) throw new BadRequestException("Aucun fichier reçu.");
+    if (!["application/pdf", "image/jpeg", "image/png"].includes(fichier.mimetype)) {
+      throw new BadRequestException("Format accepté : PDF, JPG ou PNG.");
+    }
+    if (fichier.size > 5 * 1024 * 1024) throw new BadRequestException("Fichier trop volumineux (5 Mo au plus).");
+    const deja = await this.prismaDemandes.pieces_jointes_demande.count({ where: { demandeId: id } });
+    if (deja >= 5) throw new BadRequestException("5 pièces jointes au plus par demande.");
+
+    // multer lit les noms en latin1 : on les relit en UTF-8 (accents)
+    const nom = Buffer.from(fichier.originalname, "latin1").toString("utf8").replace(/[^\p{L}\p{N}._ -]/gu, "_").slice(0, 120) || "document";
+    const pj = await this.prismaDemandes.pieces_jointes_demande.create({
+      data: {
+        demandeId: id,
+        nomFichier: nom,
+        cheminFichier: "base",
+        mimeType: fichier.mimetype,
+        tailleOctets: fichier.size,
+        contenu: new Uint8Array(fichier.buffer),
+      },
+      select: { id: true, nomFichier: true, mimeType: true, tailleOctets: true, createdAt: true },
+    });
+    DemandesService.clearAllDemandesCache();
+    return pj;
+  }
+
+  /** Téléchargement : uniquement pour qui voit la demande */
+  async lirePieceJointe(pjId: string, u: UtilisateurAuth) {
+    const pj = await this.prismaDemandes.pieces_jointes_demande.findUnique({ where: { id: pjId } });
+    if (!pj?.contenu) throw new NotFoundException("Pièce jointe introuvable.");
+    await this.getDemandeVisible(pj.demandeId, u);
+    return pj;
   }
 
   async annulerDemande(id: string, salarieId: string) {

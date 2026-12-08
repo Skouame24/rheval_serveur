@@ -1,4 +1,6 @@
-import { Controller, Get, Post, Put, Body, Param, Headers, Query } from "@nestjs/common";
+import { Controller, Get, Post, Put, Body, Param, Headers, Query, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import type { Response } from "express";
 import { DemandesService } from "./demandes.service";
 import { CreateDemandeDto } from "./dto/create-demande.dto";
 import { UpdateTypeWorkflowDto } from "./dto/update-type-workflow.dto";
@@ -81,6 +83,26 @@ export class DemandesController {
   @Get(":id")
   async getDemandeById(@Param("id") id: string, @UtilisateurCourant() u: UtilisateurAuth) {
     return this.demandesService.getDemandeVisible(id, u);
+  }
+
+  /** Justificatif (certificat médical…) : champ multipart « fichier » */
+  @Post(":id/pieces-jointes")
+  @UseInterceptors(FileInterceptor("fichier", { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
+  async ajouterPieceJointe(
+    @Param("id") id: string,
+    @UploadedFile() fichier: { originalname: string; mimetype: string; size: number; buffer: Buffer } | undefined,
+    @UtilisateurCourant() u: UtilisateurAuth
+  ) {
+    return this.demandesService.ajouterPieceJointe(id, fichier, u);
+  }
+
+  @Get("pieces-jointes/:pjId")
+  async lirePieceJointe(@Param("pjId") pjId: string, @UtilisateurCourant() u: UtilisateurAuth, @Res() res: Response) {
+    const pj = await this.demandesService.lirePieceJointe(pjId, u);
+    res.setHeader("Content-Type", pj.mimeType);
+    res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(pj.nomFichier)}`);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(Buffer.from(pj.contenu as Uint8Array));
   }
 
   /** Le salarié corrige une demande qui lui a été renvoyée et la soumet à nouveau */

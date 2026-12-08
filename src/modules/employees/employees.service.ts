@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { mapUserToDto } from '../../common/user.mapper';
 
@@ -184,22 +184,101 @@ export class EmployeesService {
     return users.map((u) => mapUserToDto(u));
   }
 
+  /**
+   * Import complet de l'annuaire Microsoft 365 (Entra ID) : tous les comptes
+   * actifs avec leur poste, service et manager, enregistrés même s'ils ne se sont
+   * jamais connectés. Les nouveaux comptes sont créés sans rôle (fixé à la
+   * première connexion) ; le rôle d'un compte existant n'est jamais modifié.
+   * Nécessite la permission d'application Microsoft Graph « User.Read.All »
+   * (consentement administrateur) sur l'application AZURE_AD_CLIENT_ID.
+   */
   async syncEntraDirectory() {
-    const users = await this.prisma.utilisateurs_cache.findMany();
+    const tenantId = process.env.AZURE_AD_TENANT_ID;
+    const clientId = process.env.AZURE_AD_CLIENT_ID;
+    const clientSecret = process.env.AZURE_AD_CLIENT_SECRET;
+    if (!tenantId || !clientId || !clientSecret) {
+      throw new BadRequestException(
+        "Synchronisation impossible : AZURE_AD_TENANT_ID, AZURE_AD_CLIENT_ID et AZURE_AD_CLIENT_SECRET doivent être configurés sur l'API.",
+      );
+    }
+
+    const jeton = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        scope: 'https://graph.microsoft.com/.default',
+        grant_type: 'client_credentials',
+      }),
+    });
+    if (!jeton.ok) {
+      throw new BadRequestException(`Connexion à Microsoft refusée (${jeton.status}) : vérifiez l'identifiant et le secret de l'application Azure.`);
+    }
+    const { access_token } = (await jeton.json()) as { access_token: string };
+
+    type CompteGraph = {
+      id: string;
+      displayName?: string;
+      mail?: string;
+      userPrincipalName?: string;
+      jobTitle?: string;
+      department?: string;
+      accountEnabled?: boolean;
+      userType?: string;
+      manager?: { id?: string } | null;
+    };
+    const comptes: CompteGraph[] = [];
+    let url: string | null =
+      'https://graph.microsoft.com/v1.0/users?$select=id,displayName,mail,userPrincipalName,jobTitle,department,accountEnabled,userType&$expand=manager($select=id)&$top=999';
+    for (let page = 0; url && page < 20; page++) {
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${access_token}` } });
+      if (res.status === 403) {
+        throw new BadRequestException(
+          "Microsoft refuse la lecture de l'annuaire : ajoutez la permission d'application « User.Read.All » à l'application Azure et accordez le consentement administrateur.",
+        );
+      }
+      if (!res.ok) throw new BadRequestException(`Lecture de l'annuaire Microsoft impossible (${res.status}).`);
+      const data = (await res.json()) as { value?: CompteGraph[]; '@odata.nextLink'?: string };
+      comptes.push(...(data.value ?? []));
+      url = data['@odata.nextLink'] ?? null;
+    }
+
+    // Personnel uniquement : comptes actifs, membres de l'organisation, avec une adresse
+    const personnel = comptes
+      .map((c) => ({ ...c, email: (c.mail || c.userPrincipalName || '').toLowerCase() }))
+      .filter((c) => c.accountEnabled !== false && c.userType !== 'Guest' && c.email.includes('@') && !c.email.includes('#ext#'));
+
+    let crees = 0;
+    let misAJour = 0;
+    for (const c of personnel) {
+      const existant =
+        (await this.prisma.utilisateurs_cache.findUnique({ where: { id_microsoft: c.id } })) ??
+        (await this.prisma.utilisateurs_cache.findFirst({ where: { email: { equals: c.email, mode: 'insensitive' } } }));
+      const donnees = {
+        nom: c.displayName || c.email.split('@')[0],
+        email: c.email,
+        poste: c.jobTitle ?? null,
+        departement: c.department ?? null,
+        managerId: c.manager?.id ?? null,
+        updatedAt: new Date(),
+      };
+      if (existant) {
+        await this.prisma.utilisateurs_cache.update({ where: { id_microsoft: existant.id_microsoft }, data: donnees });
+        misAJour++;
+      } else {
+        await this.prisma.utilisateurs_cache.create({ data: { id_microsoft: c.id, role: null, ...donnees } });
+        crees++;
+      }
+    }
+
     return {
-      syncedCount: users.length,
-      message: 'Annuaire Microsoft Entra synchronisé avec succès',
-      users: users.map((u) => ({
-        oid: u.id_microsoft,
-        nom: u.nom,
-        prenom: '',
-        email: u.email,
-        poste: u.poste || '',
-        departement: u.departement || '',
-        managerEmail: '',
-        managerNom: '',
-        role: u.role || 'SALARIE',
-      })),
+      syncedCount: personnel.length,
+      crees,
+      misAJour,
+      ignores: comptes.length - personnel.length,
+      message: `Annuaire Microsoft synchronisé : ${crees} compte(s) créé(s), ${misAJour} mis à jour.`,
+      users: [],
     };
   }
 }
