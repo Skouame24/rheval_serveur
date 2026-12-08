@@ -9,6 +9,7 @@ import { SoldesService } from "../soldes/soldes.service";
 import { DocumentsService } from "../documents/documents.service";
 import { NotificationsService, applicationDeCategorie, lienDemandesRh } from "../../notifications/notifications.service";
 import { DelegationsService } from "../validations/delegations.service";
+import { CircuitService } from "../validations/circuit.service";
 import type { UtilisateurAuth } from "../../../common/auth/auth.constants";
 
 @Injectable()
@@ -26,7 +27,8 @@ export class DemandesService {
     private readonly soldesService: SoldesService,
     private readonly documentsService: DocumentsService,
     private readonly notificationsService: NotificationsService,
-    private readonly delegationsService: DelegationsService
+    private readonly delegationsService: DelegationsService,
+    private readonly circuit: CircuitService,
   ) {}
 
   async getTypesDemande() {
@@ -141,7 +143,7 @@ export class DemandesService {
     );
 
     // 4. Contrôle de chevauchement calendaire
-    const chevauchement = await this.verifierChevauchement(salarieId, dDebut, dFin);
+    const chevauchement = await this.verifierChevauchement(actualSalarieId, dDebut, dFin);
     if (chevauchement) {
       throw new BadRequestException(
         "Vous avez déjà une demande d'absence ou mission validée ou en cours de traitement sur cette période."
@@ -157,22 +159,11 @@ export class DemandesService {
     // 6. Numérotation unique séquentielle
     const numeroDemande = await this.documentsService.genererNumeroDemande(dDebut.getFullYear());
 
-    // 6b. Étape initiale selon configuration du workflow du type de demande
-    let statutInitial = StatutDemandeRH.EN_ATTENTE_N1;
-    let etapeInitiale = 1;
-
-    if (!typeDemande.workflowN1) {
-      if (typeDemande.workflowDrh) {
-        statutInitial = StatutDemandeRH.EN_ATTENTE_DRH;
-        etapeInitiale = 2;
-      } else if (typeDemande.workflowDg) {
-        statutInitial = StatutDemandeRH.EN_ATTENTE_DG;
-        etapeInitiale = 3;
-      } else {
-        statutInitial = StatutDemandeRH.APPROUVEE;
-        etapeInitiale = 4;
-      }
-    }
+    // 6b. Étape initiale selon le type ET la présence d'un N+1 (sinon : étape suivante)
+    const { statut: statutInitial, etape: etapeInitiale } = this.circuit.etapeSuivante(
+      { salarieId: actualSalarieId, salarieNom: nomComplet, managerId, nombreJours, typeDemande },
+      1,
+    );
 
     // 7. Enregistrement dans la base Demandes RH
     const demande = await this.prismaDemandes.demandes_rh.create({
@@ -210,22 +201,15 @@ export class DemandesService {
         auteurId: salarieId,
         auteurNom: nomComplet,
         action: "SOUMISSION",
-        nouveauStatut: StatutDemandeRH.EN_ATTENTE_N1,
-        commentaire: `Demande de ${nombreJours} jour(s) soumise par le collaborateur.`,
+        nouveauStatut: statutInitial,
+        commentaire:
+          `Demande de ${nombreJours} jour(s) soumise par le collaborateur.` +
+          (typeDemande.workflowN1 && !managerId ? " Aucun responsable N+1 connu : transmise directement à l'étape suivante." : ""),
       },
     });
 
-    // 9. Notification du Responsable N+1
-    if (managerId) {
-      await this.notificationsService.createNotification({
-        userId: managerId,
-        titre: `Nouvelle demande RH : ${nomComplet}`,
-        message: `${nomComplet} a soumis une demande de ${typeDemande.libelle} (${nombreJours} j) du ${dDebut.toLocaleDateString("fr-FR")} au ${dFin.toLocaleDateString("fr-FR")}.`,
-        type: "ACTION",
-        application: applicationDeCategorie(typeDemande.categorie),
-        lien: lienDemandesRh(typeDemande.categorie, "validations"),
-      });
-    }
+    // 9. Prévenir la personne qui doit agir (N+1, RH, DG… selon l'étape)
+    await this.circuit.notifierEtape(demande, statutInitial);
 
     DemandesService.clearAllDemandesCache();
     this.logger.log(`[DemandesService] Demande ${numeroDemande} créée pour ${nomComplet} (${nombreJours} j)`);
@@ -290,16 +274,26 @@ export class DemandesService {
 
   /**
    * Règle de visibilité des demandes (congés, maladie, missions…) :
-   * - RH, DRH, ADMIN, Direction (N2) et PDG : toutes ;
-   * - les autres : les leurs, celles de leurs collaborateurs directs et
-   *   celles des équipes dont ils assurent l'intérim.
+   * - RH, DRH, ADMIN et PDG : toutes ;
+   * - les autres (directeurs compris) : les leurs, celles de leurs
+   *   collaborateurs directs et des équipes de ceux-ci (N+2), et celles
+   *   des équipes dont ils assurent l'intérim.
    * Renvoie null quand tout est visible.
    */
   private async filtreVisibilite(u: UtilisateurAuth): Promise<((d: any) => boolean) | null> {
-    if (u.pdg || ["RH", "DRH", "ADMIN", "N2"].includes(u.role)) return null;
+    if (u.pdg || ["RH", "DRH", "ADMIN"].includes(u.role)) return null;
     const moi = [u.id, u.email].filter(Boolean).map((x) => x.toLowerCase());
     const delegations = await this.delegationsService.getActiveDelegationsForInterim(u.id);
-    const managers = new Set([...moi, ...delegations.map((d) => (d.managerId || "").toLowerCase())]);
+    // Mes collaborateurs directs : je vois aussi les demandes de LEURS équipes (N+2)
+    const directs = await this.prismaShared.utilisateurs_cache.findMany({
+      where: { managerId: u.id },
+      select: { id_microsoft: true },
+    });
+    const managers = new Set([
+      ...moi,
+      ...delegations.map((d) => (d.managerId || "").toLowerCase()),
+      ...directs.map((d) => d.id_microsoft.toLowerCase()),
+    ]);
     return (d: any) =>
       moi.includes((d.salarieId || "").toLowerCase()) ||
       moi.includes((d.salarieEmail || "").toLowerCase()) ||
@@ -340,6 +334,79 @@ export class DemandesService {
     }
 
     return demande;
+  }
+
+  /**
+   * Le salarié corrige une demande qui lui a été renvoyée et la soumet à nouveau.
+   * Dates, motif et décompte sont recalculés ; le solde réservé suit ; la demande
+   * repart au début du circuit.
+   */
+  async resoumettreDemande(id: string, salarieId: string, dto: CreateDemandeDto) {
+    const demande = await this.getDemandeById(id);
+    if (demande.salarieId !== salarieId) {
+      throw new BadRequestException("Vous ne pouvez corriger que vos propres demandes.");
+    }
+    if (demande.statut !== StatutDemandeRH.RETOURNEE_EMPLOYE) {
+      throw new BadRequestException("Seule une demande qui vous a été renvoyée peut être corrigée.");
+    }
+
+    const dDebut = new Date(dto.dateDebut);
+    const dFin = new Date(dto.dateFin);
+    if (dDebut > dFin) {
+      throw new BadRequestException("La date de début doit être antérieure ou égale à la date de fin.");
+    }
+    if (await this.verifierChevauchement(salarieId, dDebut, dFin, id)) {
+      throw new BadRequestException("Vous avez déjà une demande validée ou en cours sur cette période.");
+    }
+
+    const nombreJours = calculerNombreJoursOuvres(dDebut, dFin, dto.demiJourneeDebut, dto.demiJourneeFin);
+
+    // Solde : on rend les jours réservés, puis on réserve le nouveau décompte
+    if (demande.typeDemande.necessiteSolde) {
+      await this.soldesService.libererJours(salarieId, Number(demande.nombreJours), demande.dateDebut.getFullYear());
+      try {
+        await this.soldesService.reserverJours(salarieId, nombreJours, dDebut.getFullYear());
+      } catch (e) {
+        await this.soldesService.reserverJours(salarieId, Number(demande.nombreJours), demande.dateDebut.getFullYear()).catch(() => {});
+        throw e;
+      }
+    }
+
+    const { statut, etape } = this.circuit.etapeSuivante({ ...demande, nombreJours }, 1);
+
+    const updated = await this.prismaDemandes.demandes_rh.update({
+      where: { id },
+      data: {
+        dateDebut: dDebut,
+        dateFin: dFin,
+        demiJourneeDebut: !!dto.demiJourneeDebut,
+        demiJourneeFin: !!dto.demiJourneeFin,
+        nombreJours,
+        motif: dto.motif,
+        destination: dto.destination ?? demande.destination,
+        moyenTransport: dto.moyenTransport ?? demande.moyenTransport,
+        fraisEstimes: dto.fraisEstimes ?? demande.fraisEstimes,
+        statut,
+        etapeCourante: etape,
+      },
+      include: { typeDemande: true },
+    });
+
+    await this.prismaDemandes.historique_demande.create({
+      data: {
+        demandeId: id,
+        auteurId: salarieId,
+        auteurNom: demande.salarieNom,
+        action: "RESOUMISSION",
+        statutPrecedent: demande.statut,
+        nouveauStatut: statut,
+        commentaire: `Demande corrigée et renvoyée par le collaborateur (${nombreJours} jour(s)).`,
+      },
+    });
+
+    await this.circuit.notifierEtape(updated, statut);
+    DemandesService.clearAllDemandesCache();
+    return updated;
   }
 
   async annulerDemande(id: string, salarieId: string) {

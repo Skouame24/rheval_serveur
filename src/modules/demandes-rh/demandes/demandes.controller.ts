@@ -83,6 +83,16 @@ export class DemandesController {
     return this.demandesService.getDemandeVisible(id, u);
   }
 
+  /** Le salarié corrige une demande qui lui a été renvoyée et la soumet à nouveau */
+  @Put(":id/resoumettre")
+  async resoumettreDemande(
+    @Param("id") id: string,
+    @Body() dto: CreateDemandeDto,
+    @Headers("x-user-id") userId?: string
+  ) {
+    return this.demandesService.resoumettreDemande(id, userId as string, dto);
+  }
+
   @Put(":id/annuler")
   async annulerDemande(
     @Param("id") id: string,

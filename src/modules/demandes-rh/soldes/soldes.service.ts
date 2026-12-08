@@ -6,7 +6,7 @@ import { AjusterSoldeDto } from "./dto/ajuster-solde.dto";
 export class SoldesService {
   constructor(private readonly prisma: PrismaDemandesService) {}
 
-  async getSoldeSalarie(salarieId: string, annee: number = 2026) {
+  async getSoldeSalarie(salarieId: string, annee: number = new Date().getFullYear()) {
     let solde = await this.prisma.soldes_conges.findUnique({
       where: {
         salarieId_annee: {
@@ -42,7 +42,7 @@ export class SoldesService {
     };
   }
 
-  async getAllSoldes(annee: number = 2026) {
+  async getAllSoldes(annee: number = new Date().getFullYear()) {
     const list = await this.prisma.soldes_conges.findMany({
       where: { annee },
     });
@@ -59,7 +59,7 @@ export class SoldesService {
     });
   }
 
-  async reserverJours(salarieId: string, nbJours: number, annee: number = 2026) {
+  async reserverJours(salarieId: string, nbJours: number, annee: number = new Date().getFullYear()) {
     const solde = await this.getSoldeSalarie(salarieId, annee);
     if (solde.soldeRestantNet < nbJours) {
       throw new BadRequestException(
@@ -82,7 +82,7 @@ export class SoldesService {
     });
   }
 
-  async libererJours(salarieId: string, nbJours: number, annee: number = 2026) {
+  async libererJours(salarieId: string, nbJours: number, annee: number = new Date().getFullYear()) {
     await this.prisma.soldes_conges.update({
       where: {
         salarieId_annee: {
@@ -98,7 +98,7 @@ export class SoldesService {
     });
   }
 
-  async debiterJoursDefinitif(salarieId: string, nbJours: number, annee: number = 2026) {
+  async debiterJoursDefinitif(salarieId: string, nbJours: number, annee: number = new Date().getFullYear()) {
     await this.prisma.soldes_conges.update({
       where: {
         salarieId_annee: {
@@ -117,17 +117,24 @@ export class SoldesService {
     });
   }
 
-  async ajusterSolde(salarieId: string, dto: AjusterSoldeDto, drhId: string, annee: number = 2026) {
-    const updated = await this.prisma.soldes_conges.update({
+  async ajusterSolde(salarieId: string, dto: AjusterSoldeDto, drhId: string, annee: number = new Date().getFullYear()) {
+    // Crée le solde s'il n'existe pas encore (salarié qui n'a jamais fait de demande)
+    const updated = await this.prisma.soldes_conges.upsert({
       where: {
         salarieId_annee: {
           salarieId,
           annee,
         },
       },
-      data: {
+      update: {
         joursAcquis: dto.joursAcquis,
         ...(dto.reliquatN1 !== undefined ? { reliquatN1: dto.reliquatN1 } : {}),
+      },
+      create: {
+        salarieId,
+        annee,
+        joursAcquis: dto.joursAcquis,
+        reliquatN1: dto.reliquatN1 ?? 0,
       },
     });
 

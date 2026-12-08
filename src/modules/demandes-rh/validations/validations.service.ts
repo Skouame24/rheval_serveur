@@ -7,6 +7,7 @@ import { SoldesService } from "../soldes/soldes.service";
 import { DocumentsService } from "../documents/documents.service";
 import { NotificationsService, applicationDeCategorie, lienDemandesRh } from "../../notifications/notifications.service";
 import { DelegationsService } from "./delegations.service";
+import { CircuitService } from "./circuit.service";
 
 @Injectable()
 export class ValidationsService {
@@ -19,6 +20,7 @@ export class ValidationsService {
     private readonly documentsService: DocumentsService,
     private readonly notificationsService: NotificationsService,
     private readonly delegationsService: DelegationsService,
+    private readonly circuit: CircuitService,
   ) {}
 
   // ── 1. VALIDATION PAR LE SUPÉRIEUR DIRECT (N+1) ─────────────
@@ -82,20 +84,9 @@ export class ValidationsService {
     let cycleRejet = demande.cycleRejetCount;
 
     if (dto.decision === DecisionValidation.APPROUVE) {
-      if (demande.typeDemande.workflowDrh) {
-        nouveauStatut = StatutDemandeRH.EN_ATTENTE_DRH;
-        nouvelleEtape = 2; // Étape 2 : DRH
-      } else {
-        const needDg = demande.typeDemande.workflowDg && 
-          (demande.typeDemande.seuilDgJours === 0 || Number(demande.nombreJours) > demande.typeDemande.seuilDgJours);
-        if (needDg) {
-          nouveauStatut = StatutDemandeRH.EN_ATTENTE_DG;
-          nouvelleEtape = 3; // Étape 3 : DG
-        } else {
-          nouveauStatut = StatutDemandeRH.APPROUVEE;
-          nouvelleEtape = 4;
-        }
-      }
+      const suite = this.circuit.etapeSuivante(demande, 2);
+      nouveauStatut = suite.statut;
+      nouvelleEtape = suite.etape;
     } else {
       cycleRejet += 1;
       nouveauStatut = cycleRejet >= 3 ? StatutDemandeRH.REFUSEE : StatutDemandeRH.RETOURNEE_EMPLOYE;
@@ -147,27 +138,7 @@ export class ValidationsService {
     });
 
     if (dto.decision === DecisionValidation.APPROUVE) {
-      const drhUser = await this.prismaShared.utilisateurs_cache.findFirst({
-        where: { role: "DRH" },
-      });
-      if (drhUser) {
-        await this.notificationsService.createNotification({
-          userId: drhUser.id_microsoft,
-          titre: `Demande RH transmise par le N+1 : ${demande.salarieNom || "Collaborateur"}`,
-          message: `Demande de ${demande.typeDemande.libelle} (${demande.nombreJours} j) pour ${demande.salarieNom} en attente de vérification DRH.`,
-          type: "ACTION",
-          application: applicationDeCategorie(demande.typeDemande?.categorie),
-          lien: lienDemandesRh(demande.typeDemande?.categorie, "validations"),
-        });
-      }
-      await this.notificationsService.createNotification({
-        userId: demande.salarieId,
-        titre: `Avis favorable N+1 sur votre demande : ${demande.typeDemande.libelle}`,
-        message: `Votre responsable N+1 a accordé un avis favorable à votre demande (${demande.nombreJours} j). Elle a été transmise à la DRH.`,
-        type: "INFO",
-        application: applicationDeCategorie(demande.typeDemande?.categorie),
-        lien: lienDemandesRh(demande.typeDemande?.categorie, "demandes"),
-      });
+      await this.circuit.notifierEtape(updated, nouveauStatut);
     } else {
       await this.notificationsService.createNotification({
         userId: demande.salarieId,
@@ -206,20 +177,24 @@ export class ValidationsService {
     let nouveauStatut: StatutDemandeRH;
     let nouvelleEtape = demande.etapeCourante;
 
-    if (dto.decision === DecisionValidation.APPROUVE) {
-      const needDg = demande.typeDemande.workflowDg && 
-        (demande.typeDemande.seuilDgJours === 0 || Number(demande.nombreJours) > demande.typeDemande.seuilDgJours);
+    // Retour : au N+1 s'il intervient dans ce circuit, sinon directement au salarié
+    const retourAuN1 = demande.typeDemande.workflowN1 && !!demande.managerId;
+    let cycleRejet = demande.cycleRejetCount;
 
-      if (needDg) {
-        nouveauStatut = StatutDemandeRH.EN_ATTENTE_DG;
-        nouvelleEtape = 3;
-      } else {
-        nouveauStatut = StatutDemandeRH.APPROUVEE;
-        nouvelleEtape = 4;
-      }
-    } else {
+    if (dto.decision === DecisionValidation.APPROUVE) {
+      const suite = this.circuit.etapeSuivante(demande, 3);
+      nouveauStatut = suite.statut;
+      nouvelleEtape = suite.etape;
+    } else if (retourAuN1) {
       nouveauStatut = StatutDemandeRH.RETOURNEE_N1;
       nouvelleEtape = 1;
+    } else {
+      cycleRejet += 1;
+      nouveauStatut = cycleRejet >= 3 ? StatutDemandeRH.REFUSEE : StatutDemandeRH.RETOURNEE_EMPLOYE;
+      nouvelleEtape = 1;
+      if (nouveauStatut === StatutDemandeRH.REFUSEE && demande.typeDemande.necessiteSolde) {
+        await this.soldesService.libererJours(demande.salarieId, Number(demande.nombreJours), demande.dateDebut.getFullYear());
+      }
     }
 
     await this.prismaDemandes.validations_demande.create({
@@ -239,6 +214,7 @@ export class ValidationsService {
       data: {
         statut: nouveauStatut,
         etapeCourante: nouvelleEtape,
+        cycleRejetCount: cycleRejet,
       },
       include: { typeDemande: true },
     });
@@ -256,48 +232,35 @@ export class ValidationsService {
     });
 
     if (dto.decision === DecisionValidation.APPROUVE) {
-      if (nouveauStatut === StatutDemandeRH.EN_ATTENTE_DG) {
-        const dgUser = await this.prismaShared.utilisateurs_cache.findFirst({
-          where: { OR: [{ role: "N2" }, { isCodir: true }] },
-        });
-        if (dgUser) {
-          await this.notificationsService.createNotification({
-            userId: dgUser.id_microsoft,
-            titre: `Demande RH à valider (Direction) : ${demande.salarieNom || "Collaborateur"}`,
-            message: `Demande de ${demande.typeDemande.libelle} (${demande.nombreJours} j) vérifiée par la DRH, soumise à votre validation.`,
-            type: "ACTION",
-            application: applicationDeCategorie(demande.typeDemande?.categorie),
-            lien: lienDemandesRh(demande.typeDemande?.categorie, "validations"),
-          });
-        }
-      } else {
-        await this.notificationsService.createNotification({
-          userId: demande.salarieId,
-          titre: `Demande RH validée par la DRH : ${demande.typeDemande.libelle}`,
-          message: `Votre demande de ${demande.typeDemande.libelle} (${demande.nombreJours} j) a été validée avec succès.`,
-          type: "INFO",
-          application: applicationDeCategorie(demande.typeDemande?.categorie),
-          lien: lienDemandesRh(demande.typeDemande?.categorie, "demandes"),
-        });
-      }
+      await this.circuit.notifierEtape(updated, nouveauStatut);
+    } else if (retourAuN1 && demande.managerId) {
+      await this.notificationsService.createNotification({
+        userId: demande.managerId,
+        titre: `Retour RH sur la demande de : ${demande.salarieNom}`,
+        message: `La RH a renvoyé le dossier avec l'observation : "${dto.motif}"`,
+        type: "ALERTE",
+        application: applicationDeCategorie(demande.typeDemande?.categorie),
+        lien: lienDemandesRh(demande.typeDemande?.categorie, "validations"),
+      });
     } else {
-      if (demande.managerId) {
-        await this.notificationsService.createNotification({
-          userId: demande.managerId,
-          titre: `Retour DRH sur la demande de : ${demande.salarieNom}`,
-          message: `La DRH a renvoyé le dossier avec l'observation : "${dto.motif}"`,
-          type: "ALERTE",
-          application: applicationDeCategorie(demande.typeDemande?.categorie),
-          lien: lienDemandesRh(demande.typeDemande?.categorie, "validations"),
-        });
-      }
+      await this.notificationsService.createNotification({
+        userId: demande.salarieId,
+        titre: `Retour sur votre demande : ${nouveauStatut === StatutDemandeRH.REFUSEE ? "Refusée" : "À corriger"}`,
+        message: `La RH a formulé l'observation suivante : "${dto.motif}"`,
+        type: "ALERTE",
+        application: applicationDeCategorie(demande.typeDemande?.categorie),
+        lien: lienDemandesRh(demande.typeDemande?.categorie, "demandes"),
+      });
     }
 
     return updated;
   }
 
   // ── 3. VALIDATION PAR LA DIRECTION GÉNÉRALE (DG) ────────────
-  async validerDG(demandeId: string, dgId: string, dto: DecisionValidationDto) {
+  async validerDG(demandeId: string, dgId: string, dto: DecisionValidationDto, estDirectionGenerale = false) {
+    if (!estDirectionGenerale) {
+      throw new ForbiddenException("Seule la Direction Générale peut donner l'accord final.");
+    }
     const demande = await this.prismaDemandes.demandes_rh.findUnique({
       where: { id: demandeId },
       include: { typeDemande: true },
@@ -361,38 +324,20 @@ export class ValidationsService {
       },
     });
 
-    const drhUser = await this.prismaShared.utilisateurs_cache.findFirst({
-      where: { role: "DRH" },
-    });
-    if (drhUser) {
-      await this.notificationsService.createNotification({
-        userId: drhUser.id_microsoft,
-        titre: dto.decision === DecisionValidation.APPROUVE ? `Demande approuvée par la DG : ${demande.salarieNom}` : `Demande retournée par la DG : ${demande.salarieNom}`,
-        message: dto.decision === DecisionValidation.APPROUVE ? `Le titre d'absence de ${demande.salarieNom} peut être édité.` : `Motif DG : "${dto.motif}"`,
-        type: "INFO",
-        application: applicationDeCategorie(demande.typeDemande?.categorie),
-        lien: lienDemandesRh(demande.typeDemande?.categorie, "validations"),
-      });
-    }
-
     if (dto.decision === DecisionValidation.APPROUVE) {
-      await this.notificationsService.createNotification({
-        userId: demande.salarieId,
-        titre: `Demande approuvée par la Direction Générale : ${demande.typeDemande.libelle}`,
-        message: `Votre demande de ${demande.typeDemande.libelle} (${demande.nombreJours} j) a été définitivement approuvée par la Direction Générale. Votre document officiel A4 est disponible.`,
-        type: "VALIDATION",
-        application: applicationDeCategorie(demande.typeDemande?.categorie),
-        lien: lienDemandesRh(demande.typeDemande?.categorie, "demandes"),
-      });
+      // Salarié informé, et toute l'équipe RH invitée à éditer le titre
+      await this.circuit.notifierEtape(updated, nouveauStatut);
     } else {
-      await this.notificationsService.createNotification({
-        userId: demande.salarieId,
-        titre: `Demande retournée par la Direction Générale : ${demande.typeDemande.libelle}`,
-        message: `La Direction Générale a formulé une observation sur votre dossier : "${dto.motif}"`,
-        type: "ALERTE",
-        application: applicationDeCategorie(demande.typeDemande?.categorie),
-        lien: lienDemandesRh(demande.typeDemande?.categorie, "demandes"),
-      });
+      for (const id of await this.circuit.equipeRh()) {
+        await this.notificationsService.createNotification({
+          userId: id,
+          titre: `Demande retournée par la Direction : ${demande.salarieNom}`,
+          message: `Observation de la Direction Générale : "${dto.motif}"`,
+          type: "ALERTE",
+          application: applicationDeCategorie(demande.typeDemande?.categorie),
+          lien: lienDemandesRh(demande.typeDemande?.categorie, "validations"),
+        });
+      }
     }
 
     return updated;

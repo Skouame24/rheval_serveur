@@ -11,6 +11,7 @@ import { DemandesService } from "./demandes/demandes.service";
 import { ValidationsController } from "./validations/validations.controller";
 import { ValidationsService } from "./validations/validations.service";
 import { DelegationsService } from "./validations/delegations.service";
+import { CircuitService } from "./validations/circuit.service";
 
 // Soldes
 import { SoldesController } from "./soldes/soldes.controller";
@@ -33,6 +34,7 @@ import { MissionsReferentielService } from "./missions/missions-referentiel.serv
     DemandesService,
     ValidationsService,
     DelegationsService,
+    CircuitService,
     SoldesService,
     DocumentsService,
     MissionsReferentielService,
@@ -41,6 +43,7 @@ import { MissionsReferentielService } from "./missions/missions-referentiel.serv
     DemandesService,
     ValidationsService,
     DelegationsService,
+    CircuitService,
     SoldesService,
     DocumentsService,
     MissionsReferentielService,

@@ -53,10 +53,10 @@ export class ValidationsController {
     return this.validationsService.getDemandesAValiderDRH();
   }
 
-  @Roles("N2", "ADMIN")
+  /** File de la Direction Générale : réservée au DG (les autres directeurs n'y ont pas accès) */
   @Get("dg/a-valider")
-  async getDemandesAValiderDG() {
-    return this.validationsService.getDemandesAValiderDG();
+  async getDemandesAValiderDG(@UtilisateurCourant() u: UtilisateurAuth) {
+    return u.pdg ? this.validationsService.getDemandesAValiderDG() : [];
   }
 
   // ── Décisions des valideurs ───────────────────────────────
@@ -82,15 +82,15 @@ export class ValidationsController {
     return this.validationsService.validerDRH(id, dId, dto);
   }
 
-  @Roles("N2", "ADMIN")
+  /** Accord final : réservé à la Direction Générale */
   @Put(":id/decision-dg")
   async validerDG(
     @Param("id") id: string,
     @Body() dto: DecisionValidationDto,
+    @UtilisateurCourant() u: UtilisateurAuth,
     @Headers("x-user-id") dgId?: string
   ) {
-    const dId = (dgId as string);
-    return this.validationsService.validerDG(id, dId, dto);
+    return this.validationsService.validerDG(id, dgId as string, dto, !!u.pdg);
   }
 
   @Roles(...ROLES_PILOTAGE_RH)

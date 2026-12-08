@@ -13,7 +13,7 @@ export class SoldesController {
     @Headers("x-user-id") userId?: string,
     @Query("annee") annee?: string
   ) {
-    const anneeNum = annee ? parseInt(annee, 10) : 2026;
+    const anneeNum = annee ? parseInt(annee, 10) : new Date().getFullYear();
     return this.soldesService.getSoldeSalarie((userId as string), anneeNum);
   }
 
@@ -23,14 +23,14 @@ export class SoldesController {
     @Param("salarieId") salarieId: string,
     @Query("annee") annee?: string
   ) {
-    const anneeNum = annee ? parseInt(annee, 10) : 2026;
+    const anneeNum = annee ? parseInt(annee, 10) : new Date().getFullYear();
     return this.soldesService.getSoldeSalarie(salarieId, anneeNum);
   }
 
   @Roles(...ROLES_PILOTAGE_RH)
   @Get("tous")
   async getAllSoldes(@Query("annee") annee?: string) {
-    const anneeNum = annee ? parseInt(annee, 10) : 2026;
+    const anneeNum = annee ? parseInt(annee, 10) : new Date().getFullYear();
     return this.soldesService.getAllSoldes(anneeNum);
   }
 
@@ -42,7 +42,7 @@ export class SoldesController {
     @Headers("x-user-id") drhId?: string,
     @Query("annee") annee?: string
   ) {
-    const anneeNum = annee ? parseInt(annee, 10) : 2026;
+    const anneeNum = annee ? parseInt(annee, 10) : new Date().getFullYear();
     return this.soldesService.ajusterSolde(salarieId, dto, (drhId as string), anneeNum);
   }
 }

@@ -19,6 +19,7 @@ import 'dotenv/config';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { PrismaClient } from '@prisma/client';
+import { PrismaClient as PrismaDemandesClient } from '@prisma-demandes/client';
 
 /** Hôtes Neon des bases de production : jamais touchés par ce script */
 const BASES_PRODUCTION = ['ep-withered-mountain', 'ep-sweet-smoke'];
@@ -29,6 +30,9 @@ const TABLES = [
   'objectifs', 'historique_evaluation', 'evaluations', 'fiches_evaluation', 'notifications',
   'preferences_notifications', 'avis_assistant', 'cycles_evaluation', 'utilisateurs_cache',
 ];
+
+/** Tables Absences & Missions vidées (les types de demandes restent) */
+const TABLES_DEMANDES = ['validations_demande', 'pieces_jointes_demande', 'historique_demande', 'demandes_rh', 'soldes_conges'];
 
 interface CompteDemo {
   cle: string; id: string; prenom: string; nom: string; email: string; poste: string;
@@ -97,6 +101,26 @@ async function main() {
     console.log('connectez-vous en DRH ou RH pour lancer la campagne (étape 1 du parcours).\n');
   } finally {
     await prisma.$disconnect();
+  }
+
+  // Absences & Missions (base demandes de démo, déjà vérifiée ci-dessus) : demandes et soldes
+  // remis à zéro ; les types de demandes sont conservés.
+  if (hoteDemandes) {
+    const prismaDemandes = new PrismaDemandesClient();
+    try {
+      await prismaDemandes.$executeRawUnsafe(
+        `TRUNCATE TABLE ${TABLES_DEMANDES.map((t) => `"${t}"`).join(', ')} CASCADE`,
+      );
+      const types = await prismaDemandes.types_demande.count();
+      console.log(`✓ Absences & Missions : demandes et soldes vidés (${types} types de demande conservés)`);
+      if (types === 0) console.log('  → Aucun type de demande : lancez « npm run db:types-demande ».');
+    } catch (e) {
+      console.log("⚠ Base demandes de démo non préparée (tables absentes ?) :");
+      console.log('  lancez « npx prisma db push --schema=prisma/schema-demandes.prisma --skip-generate » puis « npm run db:types-demande ».');
+      console.log(`  Détail : ${e instanceof Error ? e.message.split('\n').pop() : e}`);
+    } finally {
+      await prismaDemandes.$disconnect();
+    }
   }
 }
 
