@@ -1,0 +1,200 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/@prisma-caisse/client"
+}
+
+// DATABASE_CAISSE_URL doit se terminer par &schema=caisse (contrôlé au démarrage).
+// Les tables se créent avec prisma/sql/2026-12-08_caisse_init.sql, jamais avec db push.
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_CAISSE_URL")
+}
+
+// ============================================================
+// APPLICATION PIÈCES DE CAISSE (DFC)
+// Avance de caisse et dépense de caisse.
+// Les personnes ne sont pas dupliquées : seuls leur identifiant
+// Microsoft et un instantané du nom sont gardés pour l'historique.
+// Montants en FCFA entiers (BigInt) : jamais de flottant.
+// ============================================================
+
+/// Caisse physique (une par site possible)
+model caisses {
+  id         String             @id @default(uuid())
+  libelle    String             @unique
+  solde      BigInt             @default(0)
+  plafond    BigInt?
+  devise     String             @default("XOF")
+  actif      Boolean            @default(true)
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+  mouvements mouvements_caisse[]
+}
+
+/// Rôles financiers attribués nominativement (TRESORIER, DFC, DG, CAISSIER, COMPTABLE, ADMIN_CAISSE, AUDITEUR)
+model habilitations_caisse {
+  id        String   @id @default(uuid())
+  userId    String
+  userNom   String?
+  role      String
+  actif     Boolean  @default(true)
+  creeParId String?
+  createdAt DateTime @default(now())
+
+  @@unique([userId, role])
+  @@index([role])
+}
+
+/// Circuit paramétrable par type de demande (AVANCE, DEPENSE)
+model circuits_caisse {
+  id           String   @id @default(uuid())
+  typeDemande  String   @unique
+  /// RETOUR_DEMANDEUR | RETOUR_ETAPE_PRECEDENTE
+  regleRefus   String
+  /// Rôle qui édite la pièce, décaisse et archive le bon : CAISSIER | COMPTABLE
+  roleAval     String
+  justificatifsObligatoires Boolean @default(false)
+  /// Étapes ordonnées : [{ ordre, role: SUPERIEUR|TRESORIER|DFC|DG, seuilMin?: number|null }]
+  etapes       Json
+  version      Int      @default(1)
+  updatedAt    DateTime @updatedAt
+}
+
+model demandes_caisse {
+  id             String   @id @default(uuid())
+  reference      String   @unique
+  /// AVANCE | DEPENSE
+  type           String
+  demandeurId    String
+  demandeurNom   String?
+  superieurId    String?
+  superieurNom   String?
+  montant        BigInt
+  devise         String   @default("XOF")
+  motif          String
+  beneficiaire   String?
+  statut         String   @default("BROUILLON")
+  /// Ordre de l'étape de validation en cours (0 = aucune)
+  etapeCourante  Int      @default(0)
+  /// Circuit figé à la soumission : une modification du paramétrage ne change pas les demandes en cours
+  circuit        Json?
+  caisseId       String?
+  soumiseLe      DateTime?
+  approuveeLe    DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  fichiers       fichiers_caisse[]
+  validations    validations_caisse[]
+  piece          pieces_caisse?
+  ecriture       ecritures_comptables?
+
+  @@index([demandeurId])
+  @@index([superieurId])
+  @@index([statut])
+}
+
+/// Justificatifs (DEPENSE), bons de caisse signés scannés (BON)
+model fichiers_caisse {
+  id          String   @id @default(uuid())
+  demandeId   String
+  /// JUSTIFICATIF | BON
+  nature      String
+  nomFichier  String
+  mimeType    String
+  tailleOctets Int
+  hashSha256  String
+  contenu     Bytes
+  deposeParId String
+  createdAt   DateTime @default(now())
+
+  demande     demandes_caisse @relation(fields: [demandeId], references: [id], onDelete: Cascade)
+
+  @@index([demandeId])
+}
+
+model validations_caisse {
+  id          String   @id @default(uuid())
+  demandeId   String
+  ordre       Int
+  role        String
+  valideurId  String
+  valideurNom String?
+  /// OK | NON
+  decision    String
+  motif       String?
+  createdAt   DateTime @default(now())
+
+  demande     demandes_caisse @relation(fields: [demandeId], references: [id], onDelete: Cascade)
+
+  @@index([demandeId])
+}
+
+/// Pièce de caisse : numéro unique, séquentiel par année, jamais réattribué
+model pieces_caisse {
+  id         String   @id @default(uuid())
+  numero     String   @unique
+  demandeId  String   @unique
+  editeurId  String
+  editeurNom String?
+  editeeLe   DateTime @default(now())
+
+  demande    demandes_caisse @relation(fields: [demandeId], references: [id], onDelete: Restrict)
+}
+
+model mouvements_caisse {
+  id            String   @id @default(uuid())
+  caisseId      String
+  demandeId     String?  @unique
+  /// ENTREE (approvisionnement) | SORTIE (décaissement)
+  sens          String
+  montant       BigInt
+  soldeApres    BigInt
+  libelle       String
+  effectueParId String
+  effectueParNom String?
+  /// Remise physique : bénéficiaire qui a reçu les fonds
+  beneficiaire  String?
+  createdAt     DateTime @default(now())
+
+  caisse        caisses  @relation(fields: [caisseId], references: [id], onDelete: Restrict)
+
+  @@index([caisseId, createdAt])
+}
+
+model ecritures_comptables {
+  id             String   @id @default(uuid())
+  demandeId      String   @unique
+  reference      String
+  compte         String?
+  libelle        String
+  montant        BigInt
+  comptableId    String
+  comptableNom   String?
+  createdAt      DateTime @default(now())
+
+  demande        demandes_caisse @relation(fields: [demandeId], references: [id], onDelete: Restrict)
+}
+
+/// Compteurs de numérotation (PIECE-2026, DEM-2026…)
+model compteurs_caisse {
+  cle    String @id
+  valeur Int    @default(0)
+}
+
+/// Journal d'audit : ajout seul (aucune mise à jour ni suppression, verrouillé en base)
+model journal_audit_caisse {
+  id        String   @id @default(uuid())
+  acteurId  String
+  acteurNom String?
+  action    String
+  objet     String
+  objetId   String?
+  ip        String?
+  avant     Json?
+  apres     Json?
+  createdAt DateTime @default(now())
+
+  @@index([objet, objetId])
+  @@index([createdAt])
+}

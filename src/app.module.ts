@@ -13,11 +13,14 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { AppController } from './app.controller';
 import { PortailModule } from './modules/portail/portail.module';
 import { DemandesRhModule } from './modules/demandes-rh/demandes-rh.module';
+import { PrismaCaisseModule } from './prisma-caisse/prisma-caisse.module';
+import { CaisseModule } from './modules/caisse/caisse.module';
 
 @Module({
   imports: [
     PrismaModule,
     PrismaDemandesModule,
+    PrismaCaisseModule,
     AuthModule,
     EmployeesModule,
     CyclesModule,
@@ -28,6 +31,7 @@ import { DemandesRhModule } from './modules/demandes-rh/demandes-rh.module';
     MailModule,
     NotificationsModule,
     DemandesRhModule,
+    CaisseModule,
     PortailModule,
   ],
   controllers: [AppController],

@@ -20,6 +20,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { PrismaClient } from '@prisma/client';
 import { PrismaClient as PrismaDemandesClient } from '@prisma-demandes/client';
+import { PrismaClient as PrismaCaisseClient } from '@prisma-caisse/client';
 
 /** Hôtes Neon des bases de production : jamais touchés par ce script */
 const BASES_PRODUCTION = ['ep-withered-mountain', 'ep-sweet-smoke'];
@@ -38,7 +39,11 @@ interface CompteDemo {
   cle: string; id: string; prenom: string; nom: string; email: string; poste: string;
   departement: string; role: string; isCodir: boolean; managerCle: string | null;
   matricule: string; telephone: string; anniversaire: [number, number];
+  rolesCaisse?: string[];
 }
+
+/** Tables Pièces de caisse vidées (les circuits restent) */
+const TABLES_CAISSE = ['journal_audit_caisse', 'ecritures_comptables', 'mouvements_caisse', 'pieces_caisse', 'validations_caisse', 'fichiers_caisse', 'demandes_caisse', 'habilitations_caisse', 'caisses', 'compteurs_caisse'];
 
 function arreter(message: string): never {
   console.error(`\n⛔ ${message}\nAucune modification n'a été faite.\n`);
@@ -59,8 +64,12 @@ async function main() {
 
   const hoteEval = hote(process.env.DATABASE_URL);
   const hoteDemandes = hote(process.env.DATABASE_DEMANDES_URL);
+  const hoteCaisse = hote(process.env.DATABASE_CAISSE_URL);
   if (!hoteEval) arreter('DATABASE_URL absent ou illisible.');
-  for (const h of [hoteEval, hoteDemandes]) {
+  if (hoteCaisse && !/[?&]schema=caisse(&|$)/.test(process.env.DATABASE_CAISSE_URL ?? '')) {
+    arreter('DATABASE_CAISSE_URL doit se terminer par &schema=caisse.');
+  }
+  for (const h of [hoteEval, hoteDemandes, hoteCaisse].filter(Boolean)) {
     if (BASES_PRODUCTION.some((p) => h.startsWith(p))) {
       arreter(`${h} est une base de PRODUCTION. Ce script ne s'exécute que sur la copie de démo.`);
     }
@@ -121,6 +130,36 @@ async function main() {
     } finally {
       await prismaDemandes.$disconnect();
     }
+  }
+
+  if (hoteCaisse) await preparerCaisse(comptes);
+  else console.log('ℹ DATABASE_CAISSE_URL absente : Pièces de caisse non préparées.');
+}
+
+/** Pièces de caisse : dossiers vidés, rôles financiers des comptes fictifs, une caisse vide à approvisionner */
+async function preparerCaisse(comptes: CompteDemo[]) {
+  const prismaCaisse = new PrismaCaisseClient();
+  try {
+    // Le journal d'audit refuse toute suppression (déclencheur) : on le suspend le temps du vidage de la démo
+    await prismaCaisse.$transaction([
+      prismaCaisse.$executeRawUnsafe('ALTER TABLE "journal_audit_caisse" DISABLE TRIGGER journal_audit_caisse_immuable'),
+      prismaCaisse.$executeRawUnsafe(`TRUNCATE TABLE ${TABLES_CAISSE.map((t) => `"${t}"`).join(', ')} CASCADE`),
+      prismaCaisse.$executeRawUnsafe('ALTER TABLE "journal_audit_caisse" ENABLE TRIGGER journal_audit_caisse_immuable'),
+    ]);
+    for (const c of comptes) {
+      for (const role of c.rolesCaisse ?? []) {
+        await prismaCaisse.habilitations_caisse.create({ data: { userId: c.id, userNom: `${c.prenom} ${c.nom}`, role } });
+      }
+    }
+    await prismaCaisse.caisses.create({ data: { libelle: 'Caisse siège' } });
+    const circuits = await prismaCaisse.circuits_caisse.count();
+    console.log(`✓ Pièces de caisse : dossiers vidés, rôles financiers attribués, « Caisse siège » créée (solde 0, à approvisionner par le trésorier)`);
+    if (circuits === 0) console.log('  → Aucun circuit : exécutez prisma/sql/2026-12-08_caisse_init.sql sur la base de démo.');
+  } catch (e) {
+    console.log('⚠ Pièces de caisse non préparées (schéma caisse absent ?) : exécutez prisma/sql/2026-12-08_caisse_init.sql.');
+    console.log(`  Détail : ${e instanceof Error ? e.message.split('\n').pop() : e}`);
+  } finally {
+    await prismaCaisse.$disconnect();
   }
 }
 
