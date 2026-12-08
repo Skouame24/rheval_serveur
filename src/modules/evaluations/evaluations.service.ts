@@ -70,7 +70,8 @@ export class EvaluationsService {
     );
   }
 
-  private async assertDirectManager(salarieId: string, managerId?: string) {
+  private async assertDirectManager(salarieId: string, managerId?: string, toutPouvoir = false) {
+    if (toutPouvoir) return; // PDG : tous les droits
     const salarie = await this.prisma.utilisateurs_cache.findUnique({
       where: { id_microsoft: salarieId },
       select: { managerId: true },
@@ -80,7 +81,8 @@ export class EvaluationsService {
     }
   }
 
-  private async assertSecondLevelManager(salarieId: string, evaluatorId?: string) {
+  private async assertSecondLevelManager(salarieId: string, evaluatorId?: string, toutPouvoir = false) {
+    if (toutPouvoir) return; // PDG : tous les droits
     const salarie = await this.prisma.utilisateurs_cache.findUnique({
       where: { id_microsoft: salarieId },
       select: { managerId: true },
@@ -323,7 +325,8 @@ export class EvaluationsService {
   async submitObjectifsN1(
     id: string,
     dto: { objectifs: Array<{ intitule: string; description?: string; ponderation?: number }> },
-    managerId?: string
+    managerId?: string,
+    toutPouvoir = false,
   ) {
     this.clearAllCaches();
     let existing = await this.prisma.fiches_evaluation.findUnique({ where: { id } });
@@ -332,7 +335,7 @@ export class EvaluationsService {
     }
     if (!existing) throw new NotFoundException(`Fiche ${id} introuvable`);
 
-    await this.assertDirectManager(existing.salarieId, managerId);
+    await this.assertDirectManager(existing.salarieId, managerId, toutPouvoir);
     const ficheId = existing.id;
 
     if (dto.objectifs && dto.objectifs.length > 0) {
@@ -480,6 +483,7 @@ export class EvaluationsService {
     id: string,
     dto: { decision: 'APPROUVE' | 'REJETE'; observations?: string },
     n2Id?: string,
+    toutPouvoir = false,
   ) {
     this.clearAllCaches();
     let existing = await this.prisma.fiches_evaluation.findUnique({ where: { id } });
@@ -488,7 +492,7 @@ export class EvaluationsService {
     }
     if (!existing) throw new NotFoundException(`Fiche ${id} introuvable`);
 
-    await this.assertSecondLevelManager(existing.salarieId, n2Id);
+    await this.assertSecondLevelManager(existing.salarieId, n2Id, toutPouvoir);
     const nextStatut = dto.decision === 'APPROUVE' ? 'VALIDATION_OBJECTIFS_SALARIE' : 'FIXATION_OBJECTIFS';
 
     const updated = await this.prisma.fiches_evaluation.update({
@@ -691,7 +695,8 @@ export class EvaluationsService {
       formations?: Array<{ id?: string; intitule?: string; formation?: string; delai?: string; priorite?: string; objectifVise?: string }>;
       observations?: string;
     },
-    managerId?: string
+    managerId?: string,
+    toutPouvoir = false,
   ) {
     this.clearAllCaches();
     let existing = await this.prisma.fiches_evaluation.findUnique({
@@ -711,7 +716,7 @@ export class EvaluationsService {
       throw new NotFoundException(`Fiche ${id} introuvable`);
     }
 
-    await this.assertDirectManager(existing.salarieId, managerId);
+    await this.assertDirectManager(existing.salarieId, managerId, toutPouvoir);
     const ficheId = existing.id;
 
     // Mettre à jour les notes par objectif
@@ -847,6 +852,7 @@ export class EvaluationsService {
       decision?: 'APPROUVE' | 'REJETE';
     },
     n2Id?: string,
+    toutPouvoir = false,
   ) {
     // Le manager N+1 seul évalue. Le N+2 examine et valide ou rejette sans saisir de notes alternatives.
     return this.validateNotesN2(
@@ -856,6 +862,7 @@ export class EvaluationsService {
         decision: dto.decision || 'APPROUVE',
       },
       n2Id,
+      toutPouvoir,
     );
   }
 
@@ -866,6 +873,7 @@ export class EvaluationsService {
       decision: 'APPROUVE' | 'REJETE';
     },
     n2Id?: string,
+    toutPouvoir = false,
   ) {
     this.clearAllCaches();
     let existing = await this.prisma.fiches_evaluation.findUnique({
@@ -883,7 +891,7 @@ export class EvaluationsService {
       throw new NotFoundException(`Fiche ${id} introuvable`);
     }
 
-    await this.assertSecondLevelManager(existing.salarieId, n2Id);
+    await this.assertSecondLevelManager(existing.salarieId, n2Id, toutPouvoir);
     const examinateurId = n2Id || 'drh-id-1234';
 
     const nextStatut = dto.decision === 'REJETE' ? 'EVALUATION_N1' : 'ACCORD_SALARIE';

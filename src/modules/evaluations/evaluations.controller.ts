@@ -68,9 +68,10 @@ export class EvaluationsController {
   async submitNotesN1(
     @Param('id') id: string,
     @Body() body: any,
+    @UtilisateurCourant() u: UtilisateurAuth,
     @Headers('x-user-id') managerId?: string,
   ) {
-    return this.evaluationsService.submitNotesN1(id, body, managerId);
+    return this.evaluationsService.submitNotesN1(id, body, managerId, !!u.pdg);
   }
 
   @Post('evaluations/:id/formations')
@@ -109,9 +110,10 @@ export class EvaluationsController {
   async submitObjectifsN1(
     @Param('id') id: string,
     @Body() body: any,
+    @UtilisateurCourant() u: UtilisateurAuth,
     @Headers('x-user-id') managerId?: string,
   ) {
-    return this.evaluationsService.submitObjectifsN1(id, body, managerId);
+    return this.evaluationsService.submitObjectifsN1(id, body, managerId, !!u.pdg);
   }
 
   @Roles(...ROLES_PILOTAGE_RH)
@@ -128,9 +130,10 @@ export class EvaluationsController {
   async validateObjectifsN2(
     @Param('id') id: string,
     @Body() body: any,
+    @UtilisateurCourant() u: UtilisateurAuth,
     @Headers('x-user-id') n2Id?: string,
   ) {
-    return this.evaluationsService.validateObjectifsN2(id, body, n2Id);
+    return this.evaluationsService.validateObjectifsN2(id, body, n2Id, !!u.pdg);
   }
 
   @Put('evaluations/:id/objectifs/confirmer-salarie')
@@ -148,9 +151,10 @@ export class EvaluationsController {
   async validateNotesN2(
     @Param('id') id: string,
     @Body() body: any,
+    @UtilisateurCourant() u: UtilisateurAuth,
     @Headers('x-user-id') n2Id?: string,
   ) {
-    return this.evaluationsService.submitNotesN2(id, body, n2Id);
+    return this.evaluationsService.submitNotesN2(id, body, n2Id, !!u.pdg);
   }
 
   @Get('n2/evaluations')

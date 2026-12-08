@@ -143,3 +143,34 @@ model jours_feries {
   creeParNom String?
   createdAt  DateTime @default(now())
 }
+
+/// Trace de chaque modification de solde par la RH (ajustement unitaire ou import)
+model historique_soldes {
+  id              String   @id @default(uuid())
+  salarieId       String
+  annee           Int
+  ancienAcquis    Decimal? @db.Decimal(5, 2)
+  nouveauAcquis   Decimal  @db.Decimal(5, 2)
+  ancienReliquat  Decimal? @db.Decimal(5, 2)
+  nouveauReliquat Decimal  @db.Decimal(5, 2)
+  motif           String
+  source          String   @default("AJUSTEMENT") // AJUSTEMENT, IMPORT
+  auteurNom       String?
+  createdAt       DateTime @default(now())
+
+  @@index([salarieId, annee])
+}
+
+/// Jours de récupération gagnés (heures supplémentaires, week-end ou jour férié travaillé),
+/// crédités par la RH. Les demandes de type RECUPERATION les consomment.
+model credits_recuperation {
+  id        String   @id @default(uuid())
+  salarieId String
+  annee     Int
+  jours     Decimal  @db.Decimal(4, 1)
+  motif     String
+  auteurNom String?
+  createdAt DateTime @default(now())
+
+  @@index([salarieId, annee])
+}

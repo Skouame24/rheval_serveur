@@ -168,6 +168,11 @@ export class DemandesService {
       );
     }
 
+    // 5a. Récupération : dans la limite des jours crédités par la RH
+    if (typeDemande.code === "RECUPERATION") {
+      await this.soldesService.verifierRecuperation(actualSalarieId, nombreJours, dDebut.getFullYear());
+    }
+
     // 5. Contrôle et réservation du solde de congés si applicable
     if (typeDemande.necessiteSolde) {
       const annee = dDebut.getFullYear();
@@ -385,6 +390,10 @@ export class DemandesService {
       dto.demiJourneeFin,
       await this.joursFeries.saisisEntre(dDebut, dFin)
     );
+
+    if (demande.typeDemande.code === "RECUPERATION") {
+      await this.soldesService.verifierRecuperation(salarieId, nombreJours, dDebut.getFullYear(), id);
+    }
 
     // Solde : on rend les jours réservés, puis on réserve le nouveau décompte
     if (demande.typeDemande.necessiteSolde) {

@@ -32,7 +32,7 @@ const TABLES = [
 ];
 
 /** Tables Absences & Missions vidées (les types de demandes restent) */
-const TABLES_DEMANDES = ['validations_demande', 'pieces_jointes_demande', 'historique_demande', 'demandes_rh', 'soldes_conges'];
+const TABLES_DEMANDES = ['validations_demande', 'pieces_jointes_demande', 'historique_demande', 'demandes_rh', 'soldes_conges', 'historique_soldes', 'credits_recuperation'];
 
 interface CompteDemo {
   cle: string; id: string; prenom: string; nom: string; email: string; poste: string;

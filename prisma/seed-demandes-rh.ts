@@ -62,6 +62,19 @@ async function main() {
       dureeMaxJours: 60,
     },
     {
+      // Repos compensateur : consomme les jours crédités par la RH (pas les congés payés)
+      code: "RECUPERATION",
+      libelle: "Récupération (repos compensateur)",
+      categorie: "PERMISSION",
+      necessiteSolde: false,
+      pieceRequise: false,
+      delaiMinJours: 1,
+      dureeMaxJours: 10,
+      workflowN1: true,
+      workflowDrh: true,
+      workflowDg: false,
+    },
+    {
       code: "AUTRE_ABSENCE",
       libelle: "Autre Motif d'Absence",
       categorie: "AUTRE",
