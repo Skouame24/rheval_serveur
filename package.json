@@ -10,16 +10,16 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
-    "start:prod": "node dist/main.js",
+    "start:prod": "node dist/src/main.js",
     "prisma:generate": "prisma generate --schema=prisma/schema.prisma && prisma generate --schema=prisma/schema-demandes.prisma",
     "prisma:push": "prisma db push",
     "prisma:pull": "prisma db pull",
-    "prisma:reset": "prisma db push --force-reset",
     "prisma:studio": "prisma studio",
     "prisma:demandes:generate": "prisma generate --schema=prisma/schema-demandes.prisma",
     "prisma:demandes:push": "prisma db push --schema=prisma/schema-demandes.prisma",
     "db:types-demande": "ts-node prisma/seed-demandes-rh.ts",
-    "demo:preparer": "ts-node prisma/demo/preparer-demo.ts"
+    "demo:preparer": "ts-node prisma/demo/preparer-demo.ts",
+    "test": "node --require ts-node/register/transpile-only --test test/unit/absences.test.ts"
   },
   "dependencies": {
     "@nestjs-modules/mailer": "^3.0.2",
