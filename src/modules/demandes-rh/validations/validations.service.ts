@@ -357,7 +357,7 @@ export class ValidationsService {
     }
 
     const annee = demande.dateDebut.getFullYear();
-    const numeroTitre = await this.documentsService.genererNumeroTitre(annee);
+    const numeroTitre = await this.documentsService.genererNumeroTitre(annee, demande.typeDemande.code, demande.typeDemande.categorie);
 
     if (demande.typeDemande.necessiteSolde) {
       await this.soldesService.debiterJoursDefinitif(
