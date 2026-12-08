@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException, Logger } from "@nestjs/common";
 import { PrismaDemandesService } from "../../../prisma-demandes/prisma-demandes.service";
+import type { Prisma } from "@prisma-demandes/client";
 import { PrismaService } from "../../../prisma/prisma.service";
 import { CreateDemandeDto } from "./dto/create-demande.dto";
 import { UpdateTypeWorkflowDto } from "./dto/update-type-workflow.dto";
@@ -11,6 +12,19 @@ import { NotificationsService, applicationDeCategorie, lienDemandesRh } from "..
 import { DelegationsService } from "../validations/delegations.service";
 import { CircuitService } from "../validations/circuit.service";
 import type { UtilisateurAuth } from "../../../common/auth/auth.constants";
+
+/** Détails d'ordre de mission / de commande d'intervention : objet JSON simple, 20 Ko au plus */
+function detailsMissionValides(details: unknown): Prisma.InputJsonValue | undefined {
+  if (details === undefined || details === null) return undefined;
+  if (typeof details !== "object" || Array.isArray(details)) {
+    throw new BadRequestException("Détails de mission invalides.");
+  }
+  const json = JSON.stringify(details);
+  if (json.length > 20_000) {
+    throw new BadRequestException("Détails de mission trop volumineux.");
+  }
+  return JSON.parse(json) as Prisma.InputJsonValue;
+}
 
 @Injectable()
 export class DemandesService {
@@ -185,6 +199,7 @@ export class DemandesService {
         destination: dto.destination || null,
         moyenTransport: dto.moyenTransport || null,
         fraisEstimes: dto.fraisEstimes || null,
+        detailsMission: detailsMissionValides(dto.details),
         statut: statutInitial,
         etapeCourante: etapeInitiale,
         cycleRejetCount: 0,
@@ -386,6 +401,7 @@ export class DemandesService {
         destination: dto.destination ?? demande.destination,
         moyenTransport: dto.moyenTransport ?? demande.moyenTransport,
         fraisEstimes: dto.fraisEstimes ?? demande.fraisEstimes,
+        ...(dto.details !== undefined ? { detailsMission: detailsMissionValides(dto.details) } : {}),
         statut,
         etapeCourante: etape,
       },

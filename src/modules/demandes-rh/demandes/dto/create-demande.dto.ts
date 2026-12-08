@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsString, IsDateString, IsBoolean, IsOptional, IsNumber } from "class-validator";
+import { IsNotEmpty, IsString, IsDateString, IsBoolean, IsOptional, IsNumber, IsObject } from "class-validator";
 
 export class CreateDemandeDto {
   @IsString()
@@ -36,5 +36,10 @@ export class CreateDemandeDto {
   @IsNumber()
   @IsOptional()
   fraisEstimes?: number;
+
+  /** Ordre de mission / commande d'intervention : détails repris sur le document officiel */
+  @IsObject()
+  @IsOptional()
+  details?: Record<string, unknown>;
 }
 

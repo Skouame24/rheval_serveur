@@ -66,6 +66,9 @@ model demandes_rh {
   destination      String?                  // Pour Missions / Déplacements
   moyenTransport   String?                  // Pour Missions
   fraisEstimes     Decimal?                 @db.Decimal(10, 2)
+  /// Ordre de mission / commande d'intervention : personne missionnée, client,
+  /// intitulé, tarif journalier, intervenants, modalité, conditions, contrat…
+  detailsMission   Json?
   statut           String                   @default("EN_ATTENTE_N1") // BROUILLON, SOUMISE, EN_ATTENTE_N1, EN_ATTENTE_DRH, EN_ATTENTE_DG, APPROUVEE, PERMISSION_EDITEE, ARCHIVEE, RETOURNEE_EMPLOYE, RETOURNEE_N1, RETOURNEE_DRH, REFUSEE, ANNULEE
   etapeCourante    Int                      @default(1) // 1: N+1, 2: DRH, 3: DG, 4: GED
   cycleRejetCount  Int                      @default(0)
