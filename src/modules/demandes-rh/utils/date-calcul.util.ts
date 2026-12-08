@@ -4,13 +4,22 @@
 // Côte d'Ivoire. Jours fériés calculés pour n'importe quelle année
 // (dates fixes + lundi de Pâques, Ascension, lundi de Pentecôte).
 // Même règle que le portail (rheval/lib/utils/joursFeries.ts).
-// Les fêtes musulmanes, fixées chaque année par décret, ne sont pas calculées.
+// Les fêtes musulmanes, fixées chaque année par décret, sont saisies par la RH
+// (table jours_feries) et passées au décompte via `feriesSaisis`.
 // ============================================================
 
-import { COTE_D_IVOIRE_JOURS_FERIES } from "../constants/statuts-demande.constant";
+const LIBELLES_FIXES: Array<[string, string]> = [
+  ["01-01", "Jour de l’An"],
+  ["05-01", "Fête du Travail"],
+  ["08-07", "Fête de l’Indépendance"],
+  ["08-15", "Assomption"],
+  ["11-01", "Toussaint"],
+  ["11-15", "Journée nationale de la Paix"],
+  ["12-25", "Noël"],
+];
 
 const deuxChiffres = (n: number) => String(n).padStart(2, "0");
-const cleDate = (d: Date) => `${d.getFullYear()}-${deuxChiffres(d.getMonth() + 1)}-${deuxChiffres(d.getDate())}`;
+export const cleDate = (d: Date) => `${d.getFullYear()}-${deuxChiffres(d.getMonth() + 1)}-${deuxChiffres(d.getDate())}`;
 
 /** Dimanche de Pâques (calendrier grégorien, algorithme de Meeus/Jones/Butcher) */
 function paques(annee: number): Date {
@@ -31,33 +40,42 @@ function paques(annee: number): Date {
   return new Date(annee, mois - 1, jour);
 }
 
-const cache = new Map<number, Set<string>>();
+const cache = new Map<number, Map<string, string>>();
 
-/** Jours fériés de l'année, au format AAAA-MM-JJ */
-export function joursFeriesDeLAnnee(annee: number): Set<string> {
+/** Jours fériés calculés de l'année : « AAAA-MM-JJ » → libellé */
+export function joursFeriesCalcules(annee: number): Map<string, string> {
   const connu = cache.get(annee);
   if (connu) return connu;
-  const feries = new Set(COTE_D_IVOIRE_JOURS_FERIES.map((mmjj) => `${annee}-${mmjj}`));
+  const feries = new Map<string, string>(LIBELLES_FIXES.map(([mmjj, l]) => [`${annee}-${mmjj}`, l]));
   const p = paques(annee);
-  for (const decalage of [1, 39, 50]) {
-    feries.add(cleDate(new Date(p.getFullYear(), p.getMonth(), p.getDate() + decalage)));
-  }
+  const apres = (j: number) => cleDate(new Date(p.getFullYear(), p.getMonth(), p.getDate() + j));
+  feries.set(apres(1), "Lundi de Pâques");
+  feries.set(apres(39), "Ascension");
+  feries.set(apres(50), "Lundi de Pentecôte");
   cache.set(annee, feries);
   return feries;
 }
 
-export function isJourOuvre(date: Date): boolean {
+/** Jours fériés calculés de l'année, au format AAAA-MM-JJ */
+export function joursFeriesDeLAnnee(annee: number): Set<string> {
+  return new Set(joursFeriesCalcules(annee).keys());
+}
+
+/** `feriesSaisis` : jours fériés à date variable enregistrés par la RH (AAAA-MM-JJ) */
+export function isJourOuvre(date: Date, feriesSaisis?: Set<string>): boolean {
   const day = date.getDay();
   // 0 = Dimanche, 6 = Samedi
   if (day === 0 || day === 6) return false;
-  return !joursFeriesDeLAnnee(date.getFullYear()).has(cleDate(date));
+  const cle = cleDate(date);
+  return !joursFeriesCalcules(date.getFullYear()).has(cle) && !feriesSaisis?.has(cle);
 }
 
 export function calculerNombreJoursOuvres(
   dateDebut: Date,
   dateFin: Date,
   demiJourneeDebut: boolean = false,
-  demiJourneeFin: boolean = false
+  demiJourneeFin: boolean = false,
+  feriesSaisis?: Set<string>
 ): number {
   if (dateDebut > dateFin) {
     throw new Error("La date de début ne peut pas être postérieure à la date de fin.");
@@ -71,7 +89,7 @@ export function calculerNombreJoursOuvres(
   end.setHours(0, 0, 0, 0);
 
   while (current <= end) {
-    if (isJourOuvre(current)) {
+    if (isJourOuvre(current, feriesSaisis)) {
       jours += 1.0;
     }
     current.setDate(current.getDate() + 1);

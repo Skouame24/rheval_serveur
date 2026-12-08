@@ -17,6 +17,10 @@ import { CircuitService } from "./validations/circuit.service";
 import { SoldesController } from "./soldes/soldes.controller";
 import { SoldesService } from "./soldes/soldes.service";
 
+// Jours fériés (calculés + saisis par la RH)
+import { JoursFeriesController } from "./jours-feries/jours-feries.controller";
+import { JoursFeriesService } from "./jours-feries/jours-feries.service";
+
 // Documents
 import { DocumentsService } from "./documents/documents.service";
 
@@ -29,6 +33,7 @@ import { MissionsReferentielService } from "./missions/missions-referentiel.serv
     DemandesController,
     ValidationsController,
     SoldesController,
+    JoursFeriesController,
   ],
   providers: [
     DemandesService,
@@ -36,6 +41,7 @@ import { MissionsReferentielService } from "./missions/missions-referentiel.serv
     DelegationsService,
     CircuitService,
     SoldesService,
+    JoursFeriesService,
     DocumentsService,
     MissionsReferentielService,
   ],
@@ -45,6 +51,7 @@ import { MissionsReferentielService } from "./missions/missions-referentiel.serv
     DelegationsService,
     CircuitService,
     SoldesService,
+    JoursFeriesService,
     DocumentsService,
     MissionsReferentielService,
   ],

@@ -11,6 +11,7 @@ import { DocumentsService } from "../documents/documents.service";
 import { NotificationsService, applicationDeCategorie, lienDemandesRh } from "../../notifications/notifications.service";
 import { DelegationsService } from "../validations/delegations.service";
 import { CircuitService } from "../validations/circuit.service";
+import { JoursFeriesService } from "../jours-feries/jours-feries.service";
 import type { UtilisateurAuth } from "../../../common/auth/auth.constants";
 
 /** Détails d'ordre de mission / de commande d'intervention : objet JSON simple, 20 Ko au plus */
@@ -43,6 +44,7 @@ export class DemandesService {
     private readonly notificationsService: NotificationsService,
     private readonly delegationsService: DelegationsService,
     private readonly circuit: CircuitService,
+    private readonly joursFeries: JoursFeriesService,
   ) {}
 
   async getTypesDemande() {
@@ -149,11 +151,13 @@ export class DemandesService {
     }
 
     // 3. Décompte des jours ouvrés
+    // Décompte : week-ends, jours fériés calculés et jours fériés saisis par la RH exclus
     const nombreJours = calculerNombreJoursOuvres(
       dDebut,
       dFin,
       dto.demiJourneeDebut,
-      dto.demiJourneeFin
+      dto.demiJourneeFin,
+      await this.joursFeries.saisisEntre(dDebut, dFin)
     );
 
     // 4. Contrôle de chevauchement calendaire
@@ -374,7 +378,13 @@ export class DemandesService {
       throw new BadRequestException("Vous avez déjà une demande validée ou en cours sur cette période.");
     }
 
-    const nombreJours = calculerNombreJoursOuvres(dDebut, dFin, dto.demiJourneeDebut, dto.demiJourneeFin);
+    const nombreJours = calculerNombreJoursOuvres(
+      dDebut,
+      dFin,
+      dto.demiJourneeDebut,
+      dto.demiJourneeFin,
+      await this.joursFeries.saisisEntre(dDebut, dFin)
+    );
 
     // Solde : on rend les jours réservés, puis on réserve le nouveau décompte
     if (demande.typeDemande.necessiteSolde) {

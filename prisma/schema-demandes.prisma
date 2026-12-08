@@ -132,3 +132,14 @@ model historique_demande {
   demande         demandes_rh @relation(fields: [demandeId], references: [id], onDelete: Cascade)
 }
 
+
+/// Jours fériés à date variable saisis par la RH (fêtes musulmanes fixées par décret,
+/// jours exceptionnels). Les jours fériés fixes, Pâques, l'Ascension et la Pentecôte
+/// sont calculés par l'application et ne sont pas enregistrés ici.
+model jours_feries {
+  id         String   @id @default(uuid())
+  date       DateTime @unique @db.Date
+  libelle    String
+  creeParNom String?
+  createdAt  DateTime @default(now())
+}
