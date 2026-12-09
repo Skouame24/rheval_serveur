@@ -64,7 +64,7 @@ export class CaisseEvenementsService {
     if (valideurs.length === 0) {
       // Personne ne peut décider : on alerte les administrateurs plutôt que de laisser la demande dormir
       for (const id of await this.acces.porteurs("ADMIN_CAISSE")) {
-        await this.envoyer(id, `Aucun valideur : ${LIBELLE_ROLE[role]}`, `${resume}. Aucune personne habilitée (${LIBELLE_ROLE[role]}) ne peut la valider.`, "ALERTE", "/caisse/parametres");
+        await this.envoyer(id, `Aucun valideur : ${LIBELLE_ROLE[role]}`, `${resume}. Aucune personne habilitée (${LIBELLE_ROLE[role]}) ne peut la valider.`, "ALERTE", "/caisse/reglages");
       }
       this.logger.warn(`Aucun valideur ${role} pour ${d.reference}`);
       return;
