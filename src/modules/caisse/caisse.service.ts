@@ -82,8 +82,8 @@ export class CaisseService {
   async moi(u: UtilisateurAuth) {
     this.prisma.verifierDisponible();
     const roles = await this.acces.roles(u);
-    const superieur = await this.acces.superieurDe(u.id);
-    return { id: u.id, nom: u.nom ?? null, roles, superieur, voitTout: this.acces.voitTout(roles) };
+    const [superieur, estResponsable] = await Promise.all([this.acces.superieurDe(u.id), this.acces.estResponsable(u.id)]);
+    return { id: u.id, nom: u.nom ?? null, roles, superieur, estResponsable, voitTout: this.acces.voitTout(roles) };
   }
 
   private async demandeVisible(id: string, u: UtilisateurAuth, roles?: string[]) {

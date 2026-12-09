@@ -76,6 +76,12 @@ export class CaisseAccesService {
     return chef ? { id: chef.id_microsoft, nom: chef.nom } : { id: moi.managerId, nom: null };
   }
 
+  /** Vrai si au moins une personne a cet utilisateur pour N+1 : il valide les demandes de son équipe */
+  async estResponsable(userId: string): Promise<boolean> {
+    const n = await this.prismaShared.utilisateurs_cache.count({ where: { managerId: userId } });
+    return n > 0;
+  }
+
   async nomDe(userId: string): Promise<string | null> {
     const c = await this.prismaShared.utilisateurs_cache.findUnique({
       where: { id_microsoft: userId },
