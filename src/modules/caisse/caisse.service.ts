@@ -12,8 +12,11 @@ import type { UtilisateurAuth } from "../../common/auth/auth.constants";
 import { PrismaCaisseService } from "../../prisma-caisse/prisma-caisse.service";
 import { CaisseAccesService } from "./caisse-acces.service";
 import { CaisseEvenementsService, formatFcfa } from "./caisse-evenements.service";
+import { genererPiecePdf } from "./piece-pdf";
 import {
   ETAPES_AVAL,
+  LIBELLE_TYPE_DEMANDE,
+  TYPES_DEMANDE,
   STATUTS,
   STATUTS_EN_VALIDATION,
   apresAccord,
@@ -107,11 +110,8 @@ export class CaisseService {
     if (d.demandeurId === u.id) return "Vous ne pouvez pas valider votre propre demande.";
     const habilite = etape.role === "SUPERIEUR" ? d.superieurId === u.id : roles.includes(etape.role);
     if (!habilite) return "Cette étape attend une autre personne.";
-    // Séparation des tâches : une même personne n'accorde pas deux étapes différentes d'une demande
-    const autreEtape = d.validations.some(
-      (v) => v.valideurId === u.id && v.decision === "OK" && v.ordre !== etape.ordre && (!d.soumiseLe || v.createdAt >= d.soumiseLe),
-    );
-    if (autreEtape) return "Vous avez déjà validé une autre étape de cette demande : une autre personne doit décider.";
+    // Chaque niveau du circuit valide, comme sur le schéma de la DFC : une personne qui occupe
+    // deux niveaux (ex. responsable et DFC) valide à chacun, et chaque validation est tracée.
     return null;
   }
 
@@ -200,7 +200,7 @@ export class CaisseService {
   private lireSaisie(dto: SaisieDemande, partielle = false) {
     const data: { type?: string; montant?: bigint; motif?: string; beneficiaire?: string | null } = {};
     if (dto.type !== undefined || !partielle) {
-      if (dto.type !== "AVANCE" && dto.type !== "DEPENSE") throw new BadRequestException("Type de demande : AVANCE ou DEPENSE.");
+      if (!TYPES_DEMANDE.includes(dto.type as never)) throw new BadRequestException("Type de demande : AVANCE, DEPENSE ou REMBOURSEMENT.");
       data.type = dto.type;
     }
     if (dto.montant !== undefined || !partielle) {
@@ -430,16 +430,37 @@ export class CaisseService {
     return d;
   }
 
-  /** Édition de la pièce de caisse : numéro unique, séquentiel, jamais réattribué */
+  /**
+   * Édition et archivage de la pièce de caisse (dépôt GED) : numéro unique, séquentiel,
+   * jamais réattribué ; le PDF est produit ici et archivé dans le dossier avec son empreinte.
+   */
   async editerPiece(id: string, u: UtilisateurAuth, ip?: string) {
     const d = await this.exigerAval(id, u, ETAPES_AVAL.editerPiece.depuis);
     const numero = await this.numero("PC");
+    const editeLe = new Date();
+    const accords = d.validations.filter((v) => v.decision === "OK" && (!d.soumiseLe || v.createdAt >= d.soumiseLe));
+    const pdf = await genererPiecePdf({
+      numero,
+      reference: d.reference,
+      type: d.type,
+      demandeurNom: d.demandeurNom,
+      beneficiaire: d.beneficiaire,
+      motif: d.motif,
+      montant: Number(d.montant),
+      editeLe,
+      editeurNom: u.nom ?? null,
+      validations: accords.map((v) => ({ role: v.role, valideurNom: v.valideurNom, createdAt: v.createdAt })),
+    });
+    const hash = createHash("sha256").update(pdf).digest("hex");
     await this.prisma.$transaction(async (tx) => {
       const n = await tx.demandes_caisse.updateMany({ where: { id, statut: d.statut }, data: { statut: ETAPES_AVAL.editerPiece.vers } });
       if (n.count !== 1) throw new ConflictException("La demande a changé entre-temps. Rechargez la page.");
-      await tx.pieces_caisse.create({ data: { numero, demandeId: id, editeurId: u.id, editeurNom: u.nom ?? null } });
+      await tx.pieces_caisse.create({ data: { numero, demandeId: id, editeurId: u.id, editeurNom: u.nom ?? null, editeeLe: editeLe } });
+      await tx.fichiers_caisse.create({
+        data: { demandeId: id, nature: "PIECE", nomFichier: `Piece-de-caisse-${numero}.pdf`, mimeType: "application/pdf", tailleOctets: pdf.length, hashSha256: hash, contenu: new Uint8Array(pdf), deposeParId: u.id },
+      });
     });
-    await this.acces.tracer(u, "EDITION_PIECE", "demande", id, ip, { statut: d.statut }, { statut: ETAPES_AVAL.editerPiece.vers, numero });
+    await this.acces.tracer(u, "EDITION_ARCHIVAGE_PIECE", "demande", id, ip, { statut: d.statut }, { statut: ETAPES_AVAL.editerPiece.vers, numero, hash });
     await this.evenements.publier("caisse.piece.editee", { ...d, statut: ETAPES_AVAL.editerPiece.vers });
     return this.detail(id, u);
   }
@@ -472,7 +493,7 @@ export class CaisseService {
           sens: "SORTIE",
           montant: d.montant,
           soldeApres: apres.solde,
-          libelle: `${d.type === "AVANCE" ? "Avance" : "Dépense"} ${d.reference} – pièce ${d.piece?.numero ?? ""}`.trim(),
+          libelle: `${LIBELLE_TYPE_DEMANDE[d.type] ?? d.type} ${d.reference} – pièce ${d.piece?.numero ?? ""}`.trim(),
           effectueParId: u.id,
           effectueParNom: u.nom ?? null,
           beneficiaire,
@@ -514,7 +535,12 @@ export class CaisseService {
       if (autres.length > 0) throw new ForbiddenException("Vous avez décaissé ce dossier : un autre comptable doit le comptabiliser.");
     }
     const compte = (dto.compte ?? "").trim().slice(0, 30) || null;
-    const libelle = d.type === "DEPENSE" ? `Dépense de caisse ${d.reference} (mouvement et facture)` : `Avance de caisse ${d.reference}`;
+    const libelle =
+      d.type === "DEPENSE"
+        ? `Dépense de caisse ${d.reference} (mouvement et facture)`
+        : d.type === "REMBOURSEMENT"
+          ? `Remboursement de frais ${d.reference} (mouvement et justificatifs)`
+          : `Avance de caisse ${d.reference}`;
     await this.prisma.$transaction(async (tx) => {
       const n = await tx.demandes_caisse.updateMany({ where: { id, statut: d.statut }, data: { statut: ETAPES_AVAL.comptabiliser.vers } });
       if (n.count !== 1) throw new ConflictException("La demande a changé entre-temps. Rechargez la page.");

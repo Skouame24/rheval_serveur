@@ -8,7 +8,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { NotificationsService } from "../notifications/notifications.service";
 import { CaisseAccesService } from "./caisse-acces.service";
-import { LIBELLE_ROLE, type RoleEtape } from "./caisse.workflow";
+import { LIBELLE_ROLE, LIBELLE_TYPE_DEMANDE, type RoleEtape } from "./caisse.workflow";
 
 export type EvenementCaisse =
   | "caisse.demande.soumise"
@@ -32,7 +32,7 @@ export interface DemandeEvenement {
   roleAval?: string;
 }
 
-const NATURE: Record<string, string> = { AVANCE: "Avance de caisse", DEPENSE: "Dépense de caisse" };
+const NATURE = LIBELLE_TYPE_DEMANDE;
 
 export function formatFcfa(montant: bigint | number): string {
   return `${Number(montant).toLocaleString("fr-FR").replace(/ | /g, " ")} FCFA`;

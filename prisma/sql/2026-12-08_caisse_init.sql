@@ -255,6 +255,9 @@ INSERT INTO caisse.circuits_caisse ("id", "typeDemande", "regleRefus", "roleAval
   (gen_random_uuid()::text, 'AVANCE',  'RETOUR_DEMANDEUR',        'CAISSIER',  false,
    '[{"ordre":1,"role":"SUPERIEUR"},{"ordre":2,"role":"TRESORIER"},{"ordre":3,"role":"DFC"},{"ordre":4,"role":"DG"}]', now()),
   (gen_random_uuid()::text, 'DEPENSE', 'RETOUR_ETAPE_PRECEDENTE', 'COMPTABLE', true,
+   '[{"ordre":1,"role":"SUPERIEUR"},{"ordre":2,"role":"TRESORIER"},{"ordre":3,"role":"DFC"},{"ordre":4,"role":"DG"}]', now()),
+  -- Remboursement de frais : circuit provisoire calqué sur la dépense, à valider avec la DFC
+  (gen_random_uuid()::text, 'REMBOURSEMENT', 'RETOUR_ETAPE_PRECEDENTE', 'COMPTABLE', true,
    '[{"ordre":1,"role":"SUPERIEUR"},{"ordre":2,"role":"TRESORIER"},{"ordre":3,"role":"DFC"},{"ordre":4,"role":"DG"}]', now())
 ON CONFLICT ("typeDemande") DO NOTHING;
 

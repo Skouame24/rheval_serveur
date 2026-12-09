@@ -117,12 +117,31 @@ test("un demandeur ne valide jamais sa propre demande", () => {
   assert.ok(service.refusDecision(demande({ demandeurId: "tres" }), { id: "tres" }, ["TRESORIER"]));
 });
 
-test("une même personne n'accorde pas deux étapes d'une même demande", () => {
+test("avance : une personne qui occupe deux niveaux valide à chacun (pas de blocage)", () => {
+  // ex. demande du Trésorier dont le N+1 est la DFC : la DFC valide comme supérieur, puis comme DFC
   const d = demande({
+    circuit: AVANCE,
     statut: STATUTS.EN_VALIDATION_DFC,
     etapeCourante: 3,
-    validations: [{ valideurId: "cumul", decision: "OK", ordre: 2, createdAt: new Date("2026-12-02") }],
+    validations: [{ valideurId: "dfc", decision: "OK", ordre: 1, createdAt: new Date("2026-12-02") }],
   });
-  assert.ok(service.refusDecision(d, { id: "cumul" }, ["TRESORIER", "DFC"]));
-  assert.equal(service.refusDecision(d, { id: "autre" }, ["DFC"]), null);
+  assert.equal(service.refusDecision(d, { id: "dfc" }, ["DFC"]), null);
+});
+
+test("avance : le schéma DFC est suivi à la lettre (9 étapes, refus → demandeur)", () => {
+  const r = etapesRequises(AVANCE, 10_000, true);
+  assert.deepEqual(r.map((e) => e.role), ["SUPERIEUR", "TRESORIER", "DFC", "DG"]);
+  assert.equal(AVANCE.roleAval, "CAISSIER");
+  for (const e of r) assert.equal(apresRefus(r, e.ordre, AVANCE.regleRefus).statut, STATUTS.RETOURNEE);
+});
+
+test("pièce de caisse : PDF produit pour l'archivage", async () => {
+  const { genererPiecePdf, montantEnLettres } = await import("../../src/modules/caisse/piece-pdf");
+  const pdf = await genererPiecePdf({
+    numero: "AGY-PC-2026-00001", reference: "AGY-CAI-2026-00001", type: "AVANCE", demandeurNom: "Test", beneficiaire: null,
+    motif: "Motif d'essai", montant: 150000, editeLe: new Date(), editeurNom: "Caisse", validations: [],
+  });
+  assert.equal(pdf.subarray(0, 4).toString("latin1"), "%PDF");
+  assert.equal(montantEnLettres(2380091), "deux millions trois cent quatre-vingt mille quatre-vingt-onze");
+  assert.equal(montantEnLettres(200000), "deux cent mille");
 });

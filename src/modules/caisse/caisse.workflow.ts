@@ -9,7 +9,16 @@
 //  Puis    : pièce éditée → fonds décaissés (hors GED) → bon archivé → comptabilisée
 // ============================================================
 
-export type TypeDemandeCaisse = "AVANCE" | "DEPENSE";
+/** AVANCE : fonds avant la dépense ; DEPENSE : dépense justifiée payée par la caisse ;
+ *  REMBOURSEMENT : dépense professionnelle déjà payée par le salarié, remboursée par la caisse */
+export type TypeDemandeCaisse = "AVANCE" | "DEPENSE" | "REMBOURSEMENT";
+export const TYPES_DEMANDE: TypeDemandeCaisse[] = ["AVANCE", "DEPENSE", "REMBOURSEMENT"];
+
+export const LIBELLE_TYPE_DEMANDE: Record<string, string> = {
+  AVANCE: "Avance de caisse",
+  DEPENSE: "Dépense de caisse",
+  REMBOURSEMENT: "Remboursement de frais",
+};
 export type RoleEtape = "SUPERIEUR" | "TRESORIER" | "DFC" | "DG";
 export type RoleAval = "CAISSIER" | "COMPTABLE";
 export type RegleRefus = "RETOUR_DEMANDEUR" | "RETOUR_ETAPE_PRECEDENTE";
