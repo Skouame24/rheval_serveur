@@ -37,10 +37,15 @@ test("une URL qui ne vise pas le schéma achats est refusée (protection des aut
 });
 
 test("base non configurée : les routes /achats répondent 503", async () => {
-  await avecUrl(undefined, async () => {
-    const s = new PrismaAchatsService();
+  // Prisma relit le fichier .env à la création du client : on retire la variable après
+  const s = new PrismaAchatsService();
+  const avant = process.env.DATABASE_ACHATS_URL;
+  delete process.env.DATABASE_ACHATS_URL;
+  try {
     await s.onModuleInit();
     assert.equal(s.disponible, false);
     assert.throws(() => s.verifierDisponible(), ServiceUnavailableException);
-  });
+  } finally {
+    if (avant !== undefined) process.env.DATABASE_ACHATS_URL = avant;
+  }
 });
