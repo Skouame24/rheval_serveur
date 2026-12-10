@@ -15,12 +15,15 @@ import { PortailModule } from './modules/portail/portail.module';
 import { DemandesRhModule } from './modules/demandes-rh/demandes-rh.module';
 import { PrismaCaisseModule } from './prisma-caisse/prisma-caisse.module';
 import { CaisseModule } from './modules/caisse/caisse.module';
+import { PrismaAchatsModule } from './prisma-achats/prisma-achats.module';
+import { AchatsModule } from './modules/achats/achats.module';
 
 @Module({
   imports: [
     PrismaModule,
     PrismaDemandesModule,
     PrismaCaisseModule,
+    PrismaAchatsModule,
     AuthModule,
     EmployeesModule,
     CyclesModule,
@@ -32,6 +35,7 @@ import { CaisseModule } from './modules/caisse/caisse.module';
     NotificationsModule,
     DemandesRhModule,
     CaisseModule,
+    AchatsModule,
     PortailModule,
   ],
   controllers: [AppController],

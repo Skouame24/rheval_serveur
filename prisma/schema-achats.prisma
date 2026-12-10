@@ -1,0 +1,431 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/@prisma-achats/client"
+}
+
+// DATABASE_ACHATS_URL doit se terminer par &schema=achats (contrôlé au démarrage).
+// Les tables se créent avec prisma/sql/2026-12-10_achats_init.sql, jamais avec db push.
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_ACHATS_URL")
+}
+
+// ============================================================
+// APPLICATION DEMANDES D'ACHAT (agilly-achats)
+// Un salarié exprime un besoin en matériel, sans prix ; le besoin
+// passe N+1 → RH → chiffrage Achats → budget Finance → commande,
+// réception et remise. Spécification : agilly-achats/docs/specs.
+//
+// Les personnes ne sont pas dupliquées : identifiant Microsoft
+// (utilisateurs_cache.id_microsoft) + instantané du nom.
+// Montants en FCFA entiers (BigInt) : jamais de flottant.
+// Aucun seuil, délai ou nom en dur : table parametres et circuits.
+// ============================================================
+
+enum StatutDemande {
+  BROUILLON
+  SOUMISE
+  EN_VALIDATION_N1
+  EN_VALIDATION_RH
+  EN_CHIFFRAGE
+  EN_VALIDATION_FINANCE
+  EN_VALIDATION_DG
+  APPROUVEE
+  COMMANDEE
+  RECEPTIONNEE
+  LIVREE
+  RETOURNEE
+  REJETEE
+  ANNULEE
+  EXPIREE
+}
+
+enum Urgence {
+  BASSE
+  NORMALE
+  HAUTE
+  CRITIQUE
+}
+
+/// Rôle attendu à une étape du circuit (N1 = supérieur lu dans l'annuaire, jamais un groupe)
+enum RoleEtape {
+  N1
+  RH
+  ACHATS
+  FINANCE
+  DG
+}
+
+enum Decision {
+  VALIDE
+  RETOUR
+  REJET
+}
+
+/// Retour de la Finance : sur le prix (vers les Achats) ou sur le besoin (vers le demandeur)
+enum CibleRetour {
+  DEMANDEUR
+  ACHATS
+}
+
+enum StatutEngagement {
+  ACTIF
+  LIBERE
+}
+
+enum Conformite {
+  CONFORME
+  NON_CONFORME
+  PARTIELLE
+}
+
+enum TypePiece {
+  DEVIS
+  BON_COMMANDE
+  BON_LIVRAISON
+  PV_REMISE
+  AUTRE
+}
+
+// ───────────── Paramétrage ─────────────
+
+/// Paramètres modifiables par l'administrateur (ex. achats.bc.tolerance_pct)
+model parametres {
+  cle          String   @id
+  valeur       Json
+  description  String
+  modifieParId String?
+  updatedAt    DateTime @updatedAt
+}
+
+/// Rôles attribués nominativement : ACHATS, FINANCE, RH, ADMIN_ACHATS, AUDITEUR
+model habilitations {
+  id        String   @id @default(uuid())
+  userId    String
+  userNom   String?
+  role      String
+  actif     Boolean  @default(true)
+  creeParId String?
+  createdAt DateTime @default(now())
+
+  @@unique([userId, role])
+  @@index([role])
+}
+
+/// Numérotation séquentielle côté serveur (clé "DA-2026", "BC-2026") : jamais réutilisée
+model compteurs {
+  cle     String @id
+  dernier Int    @default(0)
+}
+
+model categories_article {
+  id                  String         @id @default(uuid())
+  code                String         @unique
+  libelle             String
+  /// Point 2 de la note : la RH valide seulement si une ligne l'exige
+  validationRhRequise Boolean        @default(true)
+  actif               Boolean        @default(true)
+  ordre               Int            @default(0)
+  lignes              lignes_besoin[]
+}
+
+/// Circuit paramétrable ; une demande garde la version avec laquelle elle a été soumise
+model circuits {
+  id        String           @id @default(uuid())
+  code      String
+  version   Int              @default(1)
+  actif     Boolean          @default(true)
+  createdAt DateTime         @default(now())
+  etapes    etapes_circuit[]
+  demandes  demandes_besoin[]
+
+  @@unique([code, version])
+}
+
+model etapes_circuit {
+  id                    String     @id @default(uuid())
+  circuitId             String
+  circuit               circuits   @relation(fields: [circuitId], references: [id])
+  ordre                 Int
+  /// N1, RH, CHIFFRAGE, FINANCE, DG
+  code                  String
+  role                  RoleEtape
+  statutAssocie         StatutDemande
+  /// Étape RH : sautée si aucune ligne n'a une catégorie qui l'exige
+  conditionRh           Boolean    @default(false)
+  /// Étape à seuil (DG) : null = jamais déclenchée
+  seuilMin              BigInt?
+  delaiRelanceHeures    Int?
+  delaiEscaladeHeures   Int?
+  delaiExpirationHeures Int?
+  validations           validations[]
+
+  @@unique([circuitId, ordre])
+}
+
+/// Délégation / intérim d'un valideur
+model delegations {
+  id            String    @id @default(uuid())
+  delegantId    String
+  delegantNom   String?
+  delegataireId String
+  delegataireNom String?
+  /// null = toutes ses responsabilités de valideur
+  role          RoleEtape?
+  debut         DateTime
+  fin           DateTime
+  motif         String?
+  creeParId     String
+  actif         Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+
+  @@index([delegantId, debut, fin])
+  @@index([delegataireId])
+}
+
+// ───────────── Demande ─────────────
+
+model demandes_besoin {
+  id               String        @id @default(uuid())
+  /// DA-2026-00001, attribué à la première soumission
+  numero           String?       @unique
+  demandeurId      String
+  demandeurNom     String?
+  beneficiaireId   String
+  beneficiaireNom  String?
+  /// N+1 du demandeur, lu dans l'annuaire à la soumission
+  superieurId      String?
+  superieurNom     String?
+  departement      String?
+  justification    String
+  urgence          Urgence       @default(NORMALE)
+  dateSouhaitee    DateTime?     @db.Date
+  statut           StatutDemande @default(BROUILLON)
+  circuitId        String?
+  circuit          circuits?     @relation(fields: [circuitId], references: [id])
+  /// Ordre de l'étape en cours dans le circuit
+  etapeCourante    Int?
+  /// Dernier chiffrage actif
+  montantRetenu    BigInt?
+  /// Montant validé par la Finance : figé ensuite
+  montantFige      BigInt?
+  devise           String        @default("XOF")
+  echeanceEtape    DateTime?
+  relancesEnvoyees Int           @default(0)
+  /// Verrou optimiste
+  version          Int           @default(0)
+  soumiseLe        DateTime?
+  clotureeLe       DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  lignes       lignes_besoin[]
+  validations  validations[]
+  historique   historique_statuts[]
+  chiffrages   chiffrages[]
+  engagements  engagements[]
+  bonsCommande bons_commande[]
+  remises      remises[]
+  pieces       pieces_jointes[]
+
+  @@index([statut])
+  @@index([demandeurId])
+  @@index([superieurId])
+  @@index([statut, echeanceEtape])
+}
+
+model lignes_besoin {
+  id             String             @id @default(uuid())
+  demandeId      String
+  demande        demandes_besoin    @relation(fields: [demandeId], references: [id], onDelete: Cascade)
+  categorieId    String
+  categorie      categories_article @relation(fields: [categorieId], references: [id])
+  designation    String
+  quantite       Int
+  specifications String?
+  ordre          Int                @default(0)
+}
+
+model validations {
+  id             String          @id @default(uuid())
+  demandeId      String
+  demande        demandes_besoin @relation(fields: [demandeId], references: [id])
+  etapeId        String
+  etape          etapes_circuit  @relation(fields: [etapeId], references: [id])
+  role           RoleEtape
+  valideurId     String
+  valideurNom    String?
+  /// Délégant, si la décision est prise par délégation
+  agissantPourId String?
+  decision       Decision
+  cibleRetour    CibleRetour?
+  motif          String?
+  createdAt      DateTime        @default(now())
+
+  @@index([demandeId, createdAt])
+}
+
+model historique_statuts {
+  id        String          @id @default(uuid())
+  demandeId String
+  demande   demandes_besoin @relation(fields: [demandeId], references: [id])
+  de        StatutDemande?
+  vers      StatutDemande
+  action    String
+  /// "SYSTEME" pour les traitements automatiques
+  acteurId  String
+  acteurNom String?
+  createdAt DateTime        @default(now())
+
+  @@index([demandeId, createdAt])
+}
+
+// ───────────── Chiffrage, budget, commande ─────────────
+
+model chiffrages {
+  id                  String          @id @default(uuid())
+  demandeId           String
+  demande             demandes_besoin @relation(fields: [demandeId], references: [id])
+  montantTtc          BigInt
+  /// Texte libre (point 8 de la note)
+  fournisseurRetenu   String
+  acheteurId          String
+  acheteurNom         String?
+  commentaire         String?
+  alternativeProposee Boolean         @default(false)
+  /// Un seul chiffrage actif par demande
+  actif               Boolean         @default(true)
+  createdAt           DateTime        @default(now())
+  devis               pieces_jointes[]
+  bonsCommande        bons_commande[]
+
+  @@index([demandeId, actif])
+}
+
+model lignes_budgetaires {
+  id          String        @id @default(uuid())
+  code        String
+  libelle     String
+  exercice    Int
+  departement String?
+  dotation    BigInt
+  consomme    BigInt        @default(0)
+  actif       Boolean       @default(true)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  engagements engagements[]
+
+  @@unique([code, exercice])
+}
+
+model engagements {
+  id              String             @id @default(uuid())
+  demandeId       String
+  demande         demandes_besoin    @relation(fields: [demandeId], references: [id])
+  ligneId         String
+  ligne           lignes_budgetaires @relation(fields: [ligneId], references: [id])
+  montant         BigInt
+  statut          StatutEngagement   @default(ACTIF)
+  financeId       String
+  financeNom      String?
+  createdAt       DateTime           @default(now())
+  libereLe        DateTime?
+  motifLiberation String?
+
+  @@index([demandeId])
+}
+
+model bons_commande {
+  id           String          @id @default(uuid())
+  /// BC-2026-0142 : unique, séquentiel, jamais réutilisé
+  numero       String          @unique
+  demandeId    String
+  demande      demandes_besoin @relation(fields: [demandeId], references: [id])
+  chiffrageId  String
+  chiffrage    chiffrages      @relation(fields: [chiffrageId], references: [id])
+  montant      BigInt
+  fournisseur  String
+  emisParId    String
+  emisParNom   String?
+  createdAt    DateTime        @default(now())
+  receptions   receptions[]
+}
+
+model receptions {
+  id                  String        @id @default(uuid())
+  bonCommandeId       String
+  bonCommande         bons_commande @relation(fields: [bonCommandeId], references: [id])
+  dateReception       DateTime      @db.Date
+  conformite          Conformite
+  commentaire         String?
+  receptionneParId    String
+  receptionneParNom   String?
+  createdAt           DateTime      @default(now())
+  remises             remises[]
+}
+
+model remises {
+  id              String          @id @default(uuid())
+  demandeId       String
+  demande         demandes_besoin @relation(fields: [demandeId], references: [id])
+  receptionId     String?
+  reception       receptions?     @relation(fields: [receptionId], references: [id])
+  beneficiaireId  String
+  beneficiaireNom String?
+  dateRemise      DateTime        @db.Date
+  remisParId      String
+  remisParNom     String?
+  createdAt       DateTime        @default(now())
+  articles        articles_inventaire[]
+}
+
+/// Lot 2 : matériel affecté au bénéficiaire
+model articles_inventaire {
+  id             String   @id @default(uuid())
+  codeInventaire String   @unique
+  numeroSerie    String?
+  designation    String
+  affecteA       String
+  remiseId       String?
+  remise         remises? @relation(fields: [remiseId], references: [id])
+}
+
+// ───────────── Documents et audit ─────────────
+
+/// Devis, bon de commande, bon de livraison, PV : stockés en base avec leur empreinte
+model pieces_jointes {
+  id           String          @id @default(uuid())
+  demandeId    String
+  demande      demandes_besoin @relation(fields: [demandeId], references: [id])
+  chiffrageId  String?
+  chiffrage    chiffrages?     @relation(fields: [chiffrageId], references: [id])
+  type         TypePiece
+  nomFichier   String
+  mimeType     String
+  tailleOctets Int
+  hashSha256   String
+  contenu      Bytes
+  deposeParId  String
+  deposeParNom String?
+  createdAt    DateTime        @default(now())
+
+  @@index([demandeId, type])
+}
+
+/// Journal d'audit : ajout seul (aucune mise à jour ni suppression, verrouillé en base)
+model journal_audit {
+  id             String   @id @default(uuid())
+  acteurId       String
+  acteurNom      String?
+  agissantPourId String?
+  action         String
+  objet          String
+  objetId        String?
+  ip             String?
+  avant          Json?
+  apres          Json?
+  createdAt      DateTime @default(now())
+
+  @@index([objet, objetId])
+  @@index([createdAt])
+}
