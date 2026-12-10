@@ -19,7 +19,7 @@
     "prisma:demandes:push": "prisma db push --schema=prisma/schema-demandes.prisma",
     "db:types-demande": "ts-node prisma/seed-demandes-rh.ts",
     "demo:preparer": "ts-node prisma/demo/preparer-demo.ts",
-    "test": "node --require ts-node/register/transpile-only --test test/unit/absences.test.ts test/unit/caisse.test.ts test/unit/achats.test.ts"
+    "test": "node --require ts-node/register/transpile-only --test test/unit/absences.test.ts test/unit/caisse.test.ts test/unit/achats.test.ts test/unit/achats-workflow.test.ts"
   },
   "dependencies": {
     "@nestjs-modules/mailer": "^3.0.2",

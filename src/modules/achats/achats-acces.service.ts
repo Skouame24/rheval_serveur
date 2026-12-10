@@ -13,7 +13,7 @@ import { Injectable } from "@nestjs/common";
 import type { Prisma } from "@prisma-achats/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { PrismaAchatsService } from "../../prisma-achats/prisma-achats.service";
-import type { UtilisateurAuth } from "../../common/auth/auth.constants";
+import { estPdg, type UtilisateurAuth } from "../../common/auth/auth.constants";
 
 export const ROLES_ACHATS = ["ACHATS", "FINANCE", "RH", "DG", "ADMIN_ACHATS", "AUDITEUR"] as const;
 export type RoleAchats = (typeof ROLES_ACHATS)[number];
@@ -43,6 +43,34 @@ export class AchatsAccesService {
     // L'administrateur du portail paramètre l'application (il ne décide pas sur une demande à ce titre)
     if (u.pdg || u.role === "ADMIN") roles.add("ADMIN_ACHATS");
     return ROLES_ACHATS.filter((r) => roles.has(r));
+  }
+
+  /** Personnes qui détiennent un rôle (identifiants Microsoft) */
+  async porteurs(role: RoleAchats | "N1"): Promise<string[]> {
+    if (role === "N1") return [];
+    const h = await this.prisma.habilitations.findMany({ where: { role, actif: true }, select: { userId: true } });
+    const ids = new Set(h.map((x) => x.userId));
+    if (role === "RH" || role === "DG" || role === "ADMIN_ACHATS") {
+      const comptes = await this.prismaShared.utilisateurs_cache.findMany({
+        where: role === "DG" ? undefined : { role: { in: role === "RH" ? ROLES_PORTAIL_RH : ["ADMIN"] } },
+        select: { id_microsoft: true, poste: true, email: true },
+      });
+      for (const c of comptes) {
+        if (role === "DG" ? estPdg(c.poste, c.email) : true) ids.add(c.id_microsoft);
+      }
+    }
+    return [...ids];
+  }
+
+  async rechercherAnnuaire(q: string) {
+    const terme = q.trim();
+    if (terme.length < 2) return [];
+    return this.prismaShared.utilisateurs_cache.findMany({
+      where: { OR: [{ nom: { contains: terme, mode: "insensitive" } }, { email: { contains: terme, mode: "insensitive" } }] },
+      select: { id_microsoft: true, nom: true, email: true, poste: true, departement: true },
+      take: 15,
+      orderBy: { nom: "asc" },
+    });
   }
 
   /** Supérieur hiérarchique (N+1) lu dans le référentiel commun */

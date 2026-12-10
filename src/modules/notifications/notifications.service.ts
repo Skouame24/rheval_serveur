@@ -3,7 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
 
 /** Applications de l'écosystème Agilly qui émettent des notifications */
-export const APPLICATIONS_NOTIF = ['rheval', 'absences', 'missions', 'caisse', 'portail'] as const;
+export const APPLICATIONS_NOTIF = ['rheval', 'absences', 'missions', 'caisse', 'achats', 'portail'] as const;
 export type ApplicationNotif = (typeof APPLICATIONS_NOTIF)[number];
 
 export interface CreateNotificationDto {
@@ -24,6 +24,7 @@ export function deduireApplication(lien?: string | null): ApplicationNotif {
   if (lien.startsWith('/absences/missions') || lien.startsWith('/absences/interventions')) return 'missions';
   if (lien.startsWith('/absences')) return 'absences';
   if (lien.startsWith('/caisse')) return 'caisse';
+  if (lien.startsWith('/achats')) return 'achats';
   if (lien.startsWith('/portail')) return 'portail';
   return 'rheval';
 }
@@ -53,7 +54,7 @@ export const MODES_EMAIL = ['IMMEDIAT', 'ACTIONS', 'QUOTIDIEN', 'AUCUN'] as cons
 export type ModeEmail = (typeof MODES_EMAIL)[number];
 
 /** Applications réglables par l'utilisateur (le portail lui-même n'envoie pas d'e-mail) */
-export const APPLICATIONS_REGLABLES: ApplicationNotif[] = ['rheval', 'absences', 'missions', 'caisse'];
+export const APPLICATIONS_REGLABLES: ApplicationNotif[] = ['rheval', 'absences', 'missions', 'caisse', 'achats'];
 
 const echapper = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);

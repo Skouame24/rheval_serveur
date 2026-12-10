@@ -20,6 +20,11 @@ export class PrismaAchatsService extends PrismaClient implements OnModuleInit, O
   private readonly logger = new Logger(PrismaAchatsService.name);
   disponible = false;
 
+  constructor() {
+    // Base distante (Neon) : une transaction qui enregistre un fichier et l'audit peut dépasser les 5 s par défaut
+    super({ transactionOptions: { maxWait: 10_000, timeout: 30_000 } });
+  }
+
   async onModuleInit() {
     const conf = configurationAchats();
     if (!conf.ok) {
