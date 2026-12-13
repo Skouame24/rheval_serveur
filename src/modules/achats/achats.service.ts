@@ -360,6 +360,7 @@ export class AchatsService {
   /**
    * vue = mes (mes demandes et celles dont je suis bénéficiaire) · a-traiter (où j'ai une action)
    * · achats (travail du service Achats) · finance · toutes (rôles à vision globale)
+   * · traitees (demandes des autres sur lesquelles j'ai agi)
    */
   async lister(u: UtilisateurAuth, vue: string) {
     this.prisma.verifierDisponible();
@@ -379,6 +380,9 @@ export class AchatsService {
     } else if (vue === "finance") {
       if (!roles.includes("FINANCE") && !roles.includes("AUDITEUR") && !roles.includes("ADMIN_ACHATS")) throw new ForbiddenException("Réservé à la Finance.");
       where = { statut: "EN_VALIDATION_FINANCE" };
+    } else if (vue === "traitees") {
+      // Ce que j'ai validé, renvoyé, chiffré, engagé… sur les demandes des autres
+      where = { demandeurId: { not: u.id }, historique: { some: { acteurId: u.id } } };
     } else if (vue === "toutes") {
       if (!roles.some((r) => VISION_GLOBALE.includes(r))) throw new ForbiddenException("Vous ne pouvez voir que vos demandes.");
       where = { statut: { not: "BROUILLON" } };
