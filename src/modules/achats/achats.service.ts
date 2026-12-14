@@ -604,7 +604,8 @@ export class AchatsService {
   /** Engagements actifs à libérer (rejet ou retour après engagement, révision du chiffrage) */
   private async libererEngagements(tx: Tx, d: DemandeComplete, motif: string) {
     for (const e of d.engagements.filter((x) => x.statut === "ACTIF")) {
-      await tx.$executeRaw`UPDATE "lignes_budgetaires" SET "consomme" = "consomme" - ${e.montant}, "updatedAt" = now() WHERE "id" = ${e.ligneId}`;
+      // Requête Prisma (et non SQL brut) : elle vise toujours le schéma de DATABASE_ACHATS_URL
+      await tx.lignes_budgetaires.update({ where: { id: e.ligneId }, data: { consomme: { decrement: e.montant } } });
       await tx.engagements.update({ where: { id: e.id }, data: { statut: "LIBERE", libereLe: new Date(), motifLiberation: motif } });
     }
   }
@@ -767,12 +768,19 @@ export class AchatsService {
       const montant = chiffrage.montantTtc;
       const vers = this.avecRegles(() => apresAccord(pos, etapes, { ...this.contexte(d), montant }));
       await this.prisma.$transaction(async (tx) => {
-        // Engagement atomique : l'update ne passe que si le solde couvre le montant, même en accès concurrent
-        const n = await tx.$executeRaw`UPDATE "lignes_budgetaires" SET "consomme" = "consomme" + ${montant}, "updatedAt" = now() WHERE "id" = ${ligne.id} AND "actif" = true AND "consomme" + ${montant} <= "dotation"`;
-        if (n !== 1) {
-          const l = await tx.lignes_budgetaires.findUnique({ where: { id: ligne.id } });
-          throw new ConflictException(`Budget insuffisant sur « ${ligne.libelle} » : disponible ${formatFcfa((l?.dotation ?? 0n) - (l?.consomme ?? 0n))}, demandé ${formatFcfa(montant)}.`);
+        // Engagement atomique sans SQL brut (le SQL brut ignorait le schéma « achats ») :
+        // on relit la ligne, on contrôle le solde, puis l'update ne passe que si personne
+        // n'a modifié la consommation entre-temps (verrou optimiste).
+        const l = await tx.lignes_budgetaires.findUnique({ where: { id: ligne.id } });
+        if (!l || !l.actif) throw new BadRequestException("Ligne budgétaire introuvable ou inactive.");
+        if (l.consomme + montant > l.dotation) {
+          throw new ConflictException(`Budget insuffisant sur « ${ligne.libelle} » : disponible ${formatFcfa(l.dotation - l.consomme)}, demandé ${formatFcfa(montant)}.`);
         }
+        const n = await tx.lignes_budgetaires.updateMany({
+          where: { id: ligne.id, actif: true, consomme: l.consomme },
+          data: { consomme: { increment: montant } },
+        });
+        if (n.count !== 1) throw new ConflictException("La ligne budgétaire vient d'être modifiée par quelqu'un d'autre. Réessayez.");
         await tx.engagements.create({ data: { demandeId: id, ligneId: ligne.id, montant, financeId: u.id, financeNom: u.nom ?? null } });
         await tx.validations.create({ data: { demandeId: id, etapeId: etapeDb.id, role: "FINANCE", valideurId: u.id, valideurNom: u.nom ?? null, decision: "VALIDE" } });
         await this.transitionner(tx, d, vers, "engager", u, ip, { montantFige: montant }, { apres: { montant, ligne: ligne.code } });
